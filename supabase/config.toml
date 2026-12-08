@@ -148,3 +148,6 @@ verify_jwt = false
 
 [functions.squad-meeting]
 verify_jwt = false
+
+[functions.skill-generate]
+verify_jwt = false

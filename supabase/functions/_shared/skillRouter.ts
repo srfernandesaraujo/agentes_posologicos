@@ -23,14 +23,26 @@ export async function buildSkillsContext(
     const catalog = (rows || []).filter(
       (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
     );
-    if (catalog.length === 0) return "";
+    const autoGen = Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
+    if (catalog.length === 0 && !autoGen) return "";
 
     const keys = await getOrderedKeysWithAdminFallback(admin, opts.userId, { excludeProviders: ["anthropic"] });
     if (keys.length === 0) return "";
 
+    let inProgress = "";
+    if (autoGen) {
+      const [{ data: drafts }, { data: reqs }] = await Promise.all([
+        admin.from("library_skills").select("name").eq("status", "draft").limit(40),
+        admin.from("library_skill_requests").select("topic").in("status", ["pending", "generating"]).limit(40),
+      ]);
+      inProgress = [...(drafts || []).map((d: any) => d.name), ...(reqs || []).map((r: any) => r.topic)].map((t) => `- ${t}`).join("\n");
+    }
+
     const recent = (opts.history || []).slice(-4)
       .map((m) => `${m.role}: ${typeof m.content === "string" ? m.content.slice(0, 400) : ""}`).join("\n");
-    const list = catalog.map((s: any) => `- ${s.slug}: ${s.name} — ${s.description}`).join("\n");
+    const list = catalog.length
+      ? catalog.map((s: any) => `- ${s.slug}: ${s.name} — ${s.description}`).join("\n")
+      : "(vazio)";
     const prompt =
 `Você é o roteador de skills de um sistema de agentes. Dado o pedido do usuário, escolha até ${MAX_SKILLS} skills do catálogo que realmente ajudariam a executar a tarefa. Se nenhuma se aplicar claramente, devolva lista vazia. Não force escolha.
 
@@ -43,7 +55,12 @@ ${recent || "(início)"}
 PEDIDO ATUAL:
 ${input.slice(0, 1500)}
 
-Responda SOMENTE com JSON: {"skills": ["slug1", "slug2"]}`;
+${autoGen ? `LACUNA: se nenhuma skill do catálogo serve E o pedido é uma tarefa especializada e repetível (procedimento, cálculo, protocolo, método, formato técnico) em que instruções/fórmulas/referências específicas melhorariam muito a resposta, informe a lacuna. NÃO informe lacuna para conversa casual, perguntas simples, tarefas já bem cobertas pelo prompt do agente, ou temas já em elaboração.
+
+JÁ EM ELABORAÇÃO (não peça de novo):
+${inProgress || "(nada)"}
+
+Responda SOMENTE com JSON: {"skills": ["slug1"], "gap": null}  ou, com lacuna: {"skills": [], "gap": {"topic": "tema da skill que falta, curto e genérico (não o pedido literal)"}}` : `Responda SOMENTE com JSON: {"skills": ["slug1", "slug2"]}`}`;
 
     const res = await callWithFallback(admin, keys, {
       messages: [{ role: "user", content: prompt }],
@@ -56,7 +73,11 @@ Responda SOMENTE com JSON: {"skills": ["slug1", "slug2"]}`;
     const parsed = JSON.parse(res.output.replace(/^```json\s*|```$/g, "").trim());
     const wanted: string[] = Array.isArray(parsed?.skills) ? parsed.skills : [];
     const chosen = catalog.filter((s: any) => wanted.includes(s.slug)).slice(0, MAX_SKILLS);
-    if (chosen.length === 0) return "";
+    if (chosen.length === 0) {
+      const topic = typeof parsed?.gap?.topic === "string" ? parsed.gap.topic.trim() : "";
+      if (autoGen && topic.length >= 5) await requestGeneration(admin, { topic, input, agentSlug: opts.agentSlug, userId: opts.userId });
+      return "";
+    }
 
     const blocks: string[] = [];
     for (const s of chosen as any[]) {
@@ -75,5 +96,39 @@ Responda SOMENTE com JSON: {"skills": ["slug1", "slug2"]}`;
   } catch (e) {
     console.warn("skillRouter error:", (e as Error).message);
     return "";
+  }
+}
+
+const DAILY_AUTO_LIMIT = 10;
+
+// Registra a lacuna e dispara o agente master em segundo plano (a skill nasce como rascunho).
+async function requestGeneration(
+  admin: SupabaseClient,
+  p: { topic: string; input: string; agentSlug: string; userId: string | null },
+) {
+  try {
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const { count } = await admin.from("library_skill_requests").select("id", { count: "exact", head: true })
+      .eq("origin", "auto").gte("created_at", since);
+    if ((count || 0) >= DAILY_AUTO_LIMIT) { console.log("skillRouter: limite diário de geração automática atingido"); return; }
+
+    const { data: row, error } = await admin.from("library_skill_requests").insert({
+      topic: p.topic.slice(0, 300), details: `Pedido original do usuário: ${p.input.slice(0, 1500)}`,
+      agent_slug: p.agentSlug, origin: "auto", requested_by: null,
+    }).select("id").single();
+    if (error || !row) return;
+
+    const url = `${Deno.env.get("SUPABASE_URL")}/functions/v1/skill-generate`;
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const call = fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
+      body: JSON.stringify({ requestId: (row as any).id }),
+    }).catch((e) => console.warn("skillRouter: falha ao chamar skill-generate:", e.message));
+    const rt = (globalThis as any).EdgeRuntime;
+    if (rt?.waitUntil) rt.waitUntil(call);
+    console.log(`skillRouter: lacuna "${p.topic}" -> geração solicitada`);
+  } catch (e) {
+    console.warn("requestGeneration error:", (e as Error).message);
   }
 }

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invokeFunction } from "@/lib/invokeFunction";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search } from "lucide-react";
+import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search, Sparkles, RefreshCw, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
@@ -16,9 +17,15 @@ interface Skill {
   id: string; slug: string; name: string; description: string; instructions_md: string;
   agent_slugs: string[] | null; category: string | null;
   status: "draft" | "approved" | "archived"; source: "manual" | "generated";
-  usage_count: number; updated_at: string; version?: number;
+  usage_count: number; updated_at: string; version?: number; generation_meta?: any;
 }
 interface SkillFile { id?: string; path: string; content: string; sort_order: number }
+
+interface SkillRequest {
+  id: string; topic: string; details: string | null; origin: "manual" | "auto";
+  status: "pending" | "generating" | "done" | "failed" | "dismissed"; skill_id: string | null; error: string | null; created_at: string;
+}
+const REQ_LABEL: Record<string, string> = { pending: "Na fila", generating: "Gerando…", done: "Pronta (rascunho)", failed: "Falhou", dismissed: "Descartada" };
 
 const STATUS_LABEL: Record<string, string> = { draft: "Rascunho", approved: "Aprovada", archived: "Arquivada" };
 
@@ -31,6 +38,10 @@ export function SkillsLibraryPanel() {
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState("");
+  const [genOpen, setGenOpen] = useState(false);
+  const [genTopic, setGenTopic] = useState("");
+  const [genDetails, setGenDetails] = useState("");
+  const [genBusy, setGenBusy] = useState(false);
   const [filter, setFilter] = useState<"all" | Skill["status"]>("all");
   const [search, setSearch] = useState("");
 
@@ -42,6 +53,38 @@ export function SkillsLibraryPanel() {
       return (data || []) as Skill[];
     },
   });
+
+  const { data: requests } = useQuery({
+    queryKey: ["library-skill-requests"],
+    queryFn: async () => {
+      const { data, error } = await db.from("library_skill_requests").select("*")
+        .neq("status", "dismissed").order("created_at", { ascending: false }).limit(15);
+      if (error) throw error;
+      return (data || []) as SkillRequest[];
+    },
+    // Enquanto algo está sendo gerado, atualiza sozinho (e traz a skill nova para a lista).
+    refetchInterval: (q) => (q.state.data as SkillRequest[] | undefined)?.some((r) => r.status === "pending" || r.status === "generating") ? 5000 : false,
+  });
+  const activeCount = requests?.filter((r) => r.status === "pending" || r.status === "generating").length ?? 0;
+  useEffect(() => { qc.invalidateQueries({ queryKey: ["library-skills"] }); }, [activeCount]);
+
+  const startGeneration = async () => {
+    setGenBusy(true);
+    try {
+      await invokeFunction("skill-generate", { topic: genTopic, details: genDetails });
+      toast.success("Geração iniciada. A skill aparece como rascunho em 1–2 minutos.");
+      setGenOpen(false); setGenTopic(""); setGenDetails("");
+      qc.invalidateQueries({ queryKey: ["library-skill-requests"] });
+    } catch (e: any) { toast.error(e.message || "Erro ao iniciar"); } finally { setGenBusy(false); }
+  };
+  const retry = async (r: SkillRequest) => {
+    try { await invokeFunction("skill-generate", { requestId: r.id }); qc.invalidateQueries({ queryKey: ["library-skill-requests"] }); }
+    catch (e: any) { toast.error(e.message); }
+  };
+  const dismiss = async (r: SkillRequest) => {
+    await db.from("library_skill_requests").update({ status: "dismissed" }).eq("id", r.id);
+    qc.invalidateQueries({ queryKey: ["library-skill-requests"] });
+  };
 
   const openNew = () => {
     setEditing({ id: "", slug: "", name: "", description: "", instructions_md: "", agent_slugs: null, category: null,
@@ -141,9 +184,29 @@ export function SkillsLibraryPanel() {
               <Upload className="h-4 w-4 mr-1.5" /> Importar .md
             </span>
           </label>
+          <Button variant="outline" onClick={() => setGenOpen(true)}><Sparkles className="h-4 w-4 mr-1.5" /> Gerar com IA</Button>
           <Button onClick={openNew}><Plus className="h-4 w-4 mr-1.5" /> Nova skill</Button>
         </div>
       </div>
+
+      {!!requests?.filter((r) => r.status !== "done").length && (
+        <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
+          <p className="text-xs uppercase tracking-wide text-white/40">Geração de skills</p>
+          {requests.filter((r) => r.status !== "done").map((r) => (
+            <div key={r.id} className="flex items-center gap-2 text-sm">
+              {(r.status === "pending" || r.status === "generating") && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
+              {r.status === "failed" && <AlertTriangle className="h-3.5 w-3.5 text-red-400" />}
+              <span className="text-white/80 truncate">{r.topic}</span>
+              <Badge variant="outline" className="text-[10px]">{REQ_LABEL[r.status]}</Badge>
+              <span className="text-[10px] text-white/30">{r.origin === "auto" ? "detectada no chat" : "pedido manual"}</span>
+              {r.error && <span className="text-xs text-red-300/80 truncate">{r.error}</span>}
+              <span className="flex-1" />
+              {r.status === "failed" && <Button size="icon" variant="ghost" title="Tentar de novo" onClick={() => retry(r)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
+              {r.status !== "generating" && <Button size="icon" variant="ghost" title="Descartar" onClick={() => dismiss(r)}><X className="h-3.5 w-3.5" /></Button>}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative">
@@ -181,11 +244,42 @@ export function SkillsLibraryPanel() {
         </div>
       )}
 
+      <Dialog open={genOpen} onOpenChange={setGenOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Gerar skill com IA</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <Input placeholder="Tema (ex.: Ajuste de dose de vancomicina por clearance)" value={genTopic} onChange={(e) => setGenTopic(e.target.value)} />
+            <Textarea rows={4} placeholder="Orientações opcionais: público, nível de detalhe, protocolo a seguir…" value={genDetails} onChange={(e) => setGenDetails(e.target.value)} />
+            <p className="text-xs text-white/40">
+              O agente master pesquisa no PubMed (temas clínicos), escreve instruções, fórmulas e arquivos de apoio, e salva como <b>rascunho</b>.
+              Nada fica ativo até você revisar e aprovar.
+            </p>
+            <div className="flex justify-end">
+              <Button disabled={genBusy || genTopic.trim().length < 5} onClick={startGeneration}>
+                {genBusy ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <Sparkles className="h-4 w-4 mr-1.5" />} Gerar rascunho
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editing?.id ? "Editar skill" : "Nova skill"}</DialogTitle></DialogHeader>
           {editing && (
             <div className="space-y-3">
+              {editing.source === "generated" && editing.status !== "approved" && (
+                <div className="rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100 flex gap-2">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div>
+                    <b>Gerada por IA — revise antes de aprovar.</b> Confira fórmulas, condutas e citações. Trechos marcados com
+                    "[conhecimento geral — verificar]" não vieram de fonte pesquisada; veja o arquivo <code>fontes.md</code>.
+                    {editing.generation_meta?.unverified_pmids_removed > 0 && (
+                      <> O sistema removeu {editing.generation_meta.unverified_pmids_removed} citação(ões) de PMID não verificada(s).</>
+                    )}
+                  </div>
+                </div>
+              )}
               <Input placeholder="Nome (ex.: Cálculo de dose pediátrica)" value={editing.name}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
               <Textarea rows={2} placeholder="Descrição: QUANDO usar esta skill (é o que o roteador lê para decidir)"
