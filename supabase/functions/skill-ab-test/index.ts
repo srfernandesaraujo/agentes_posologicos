@@ -1,0 +1,87 @@
+// Teste A/B de uma skill: responde ao mesmo pedido COM e SEM a skill e um juiz (às cegas, ordem
+// sorteada) compara. Só admin. O resultado fica salvo em library_skills.ab_result.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { callWithFallback, getOrderedKeysWithAdminFallback } from "../_shared/llmProvider.ts";
+import { parseJsonLoose } from "../_shared/skillGenCore.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+const BASE_SYSTEM = "Você é um agente assistente de uma plataforma de farmácia clínica e educação em saúde. Responda em português do Brasil, de forma completa e precisa.";
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const userClient = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
+    const { data: { user } } = await userClient.auth.getUser();
+    if (!user) return json({ error: "Não autenticado" }, 401);
+    const { data: isAdmin } = await admin.rpc("has_role", { _user_id: user.id, _role: "admin" });
+    if (!isAdmin) return json({ error: "Sem permissão" }, 403);
+
+    const { skillId, prompt } = await req.json().catch(() => ({}));
+    if (!skillId || !String(prompt || "").trim()) return json({ error: "skillId e prompt são obrigatórios" }, 400);
+
+    const [{ data: skill }, { data: files }] = await Promise.all([
+      admin.from("library_skills").select("id, name, instructions_md").eq("id", skillId).single(),
+      admin.from("library_skill_files").select("path, content").eq("skill_id", skillId).order("sort_order"),
+    ]);
+    if (!skill) return json({ error: "Skill não encontrada" }, 404);
+
+    const keys = await getOrderedKeysWithAdminFallback(admin, user.id);
+    if (!keys.length) return json({ error: "Nenhuma chave de IA disponível" }, 400);
+
+    let body = (skill as any).instructions_md as string;
+    for (const f of (files || []) as any[]) body += `\n\n### Arquivo: ${f.path}\n${f.content}`;
+    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 14000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.`;
+
+    const ask = (system: string) => callWithFallback(admin, keys, {
+      systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 6000, timeoutMs: 55000,
+    });
+    const [without, withSkill] = await Promise.all([ask(BASE_SYSTEM), ask(withSkillSystem)]);
+    if (!without?.ok || !withSkill?.ok) return json({ error: `Falha ao gerar respostas: ${without?.errorText || withSkill?.errorText || "sem resposta"}` }, 502);
+
+    // Juiz às cegas: sorteia quem é A e quem é B.
+    const swap = Math.random() < 0.5;
+    const A = swap ? withSkill.output! : without.output!;
+    const B = swap ? without.output! : withSkill.output!;
+    const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.
+
+PEDIDO:
+${String(prompt).slice(0, 3000)}
+
+RESPOSTA A:
+${A.slice(0, 7000)}
+
+RESPOSTA B:
+${B.slice(0, 7000)}
+
+Critérios: correção técnica (erros pesam muito), completude, seguimento de procedimento, clareza, segurança clínica (não inventar números/citações).
+Responda SOMENTE com JSON: {"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases"}`;
+    const judge = await callWithFallback(admin, keys, {
+      messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 1500, timeoutMs: 55000,
+      modelOverridePerProvider: { google: "gemini-2.5-pro", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" },
+    });
+    const verdict = judge?.ok ? parseJsonLoose<any>(judge.output || "") : null;
+    if (!verdict) return json({ error: `Juiz não respondeu: ${judge?.errorText || "resposta inválida"}` }, 502);
+
+    const withIsA = swap;
+    const scoreWith = Number(withIsA ? verdict.score_a : verdict.score_b);
+    const scoreWithout = Number(withIsA ? verdict.score_b : verdict.score_a);
+    const winner = verdict.winner === "tie" ? "tie" : ((verdict.winner === "A") === withIsA ? "with_skill" : "without_skill");
+    const result = {
+      prompt: String(prompt).slice(0, 3000), winner, score_with: scoreWith, score_without: scoreWithout,
+      reasoning: String(verdict.reasoning || ""), answer_with: withSkill.output, answer_without: without.output,
+      model: withSkill.model, at: new Date().toISOString(),
+    };
+    await admin.from("library_skills").update({ ab_result: result }).eq("id", skillId);
+    return json({ ok: true, result });
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+});

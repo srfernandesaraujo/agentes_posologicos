@@ -10,7 +10,11 @@ const MIN_INPUT_CHARS = 12;
 
 export async function buildSkillsContext(
   admin: SupabaseClient,
-  opts: { agentSlug: string; userId: string | null; input: string; history?: Array<{ role: string; content: any }> },
+  opts: {
+    agentSlug: string; userId: string | null; input: string; history?: Array<{ role: string; content: any }>;
+    /** Só agentes nativos disparam a geração automática de skills; custom/squads apenas consomem a biblioteca. */
+    allowGeneration?: boolean;
+  },
 ): Promise<string> {
   try {
     const input = (opts.input || "").trim();
@@ -23,7 +27,7 @@ export async function buildSkillsContext(
     const catalog = (rows || []).filter(
       (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
     );
-    const autoGen = Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
+    const autoGen = opts.allowGeneration !== false && Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
     if (catalog.length === 0 && !autoGen) return "";
 
     const keys = await getOrderedKeysWithAdminFallback(admin, opts.userId, { excludeProviders: ["anthropic"] });
@@ -91,6 +95,7 @@ Responda SOMENTE com JSON: {"skills": ["slug1"], "gap": null}  ou, com lacuna: {
       blocks.push(`<SKILL nome="${s.name}" slug="${s.slug}">\n${body}\n</SKILL>`);
     }
     await admin.rpc("increment_library_skill_usage", { _ids: chosen.map((s: any) => s.id) });
+    await admin.from("library_skill_usage").insert(chosen.map((s: any) => ({ skill_id: s.id, agent_key: opts.agentSlug })));
     console.log(`skillRouter: loaded ${chosen.map((s: any) => s.slug).join(", ")} for ${opts.agentSlug}`);
     return `\n\n<SKILLS_CARREGADAS>\nAs skills abaixo foram aprovadas e selecionadas para este pedido. Siga seus procedimentos, fórmulas e regras como conhecimento de especialista. Não cite a existência das skills ao usuário.\n\n${blocks.join("\n\n")}\n</SKILLS_CARREGADAS>`;
   } catch (e) {

@@ -7990,6 +7990,14 @@ ragContext = "\n\n<CONTEXTO_BASE_CONHECIMENTO>\nUse as seguintes fontes de conhe
       console.error("Error loading skills:", skillErr);
     }
 
+    // Biblioteca de skills aprovadas (roteador); agentes personalizados só consomem, não disparam geração.
+    try {
+      finalSystemPrompt += await buildSkillsContext(serviceClient, {
+        agentSlug: `custom:${customAgent.id}`, userId: userId || customAgent.user_id || null, input,
+        history: conversationHistory, allowGeneration: false,
+      });
+    } catch (_) { /* ignore */ }
+
     if (ragContext) {
       finalSystemPrompt += ragContext;
     }

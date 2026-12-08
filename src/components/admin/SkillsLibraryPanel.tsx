@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search, Sparkles, RefreshCw, X, AlertTriangle } from "lucide-react";
+import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search, Sparkles, RefreshCw, X, AlertTriangle, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
@@ -17,7 +17,7 @@ interface Skill {
   id: string; slug: string; name: string; description: string; instructions_md: string;
   agent_slugs: string[] | null; category: string | null;
   status: "draft" | "approved" | "archived"; source: "manual" | "generated";
-  usage_count: number; updated_at: string; version?: number; generation_meta?: any;
+  usage_count: number; updated_at: string; version?: number; generation_meta?: any; ab_result?: any;
 }
 interface SkillFile { id?: string; path: string; content: string; sort_order: number }
 
@@ -38,6 +38,9 @@ export function SkillsLibraryPanel() {
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState("");
+  const [abPrompt, setAbPrompt] = useState("");
+  const [abBusy, setAbBusy] = useState(false);
+  const [abResult, setAbResult] = useState<any>(null);
   const [genOpen, setGenOpen] = useState(false);
   const [genTopic, setGenTopic] = useState("");
   const [genDetails, setGenDetails] = useState("");
@@ -65,6 +68,32 @@ export function SkillsLibraryPanel() {
     // Enquanto algo está sendo gerado, atualiza sozinho (e traz a skill nova para a lista).
     refetchInterval: (q) => (q.state.data as SkillRequest[] | undefined)?.some((r) => r.status === "pending" || r.status === "generating") ? 5000 : false,
   });
+  // Uso por agente nos últimos 30 dias: { skill_id: { agent_key: n } }
+  const { data: usageBySkill } = useQuery({
+    queryKey: ["library-skill-usage"],
+    queryFn: async () => {
+      const since = new Date(Date.now() - 30 * 86400000).toISOString();
+      const { data } = await db.from("library_skill_usage").select("skill_id, agent_key").gte("created_at", since).limit(5000);
+      const map: Record<string, Record<string, number>> = {};
+      for (const r of (data || []) as any[]) {
+        map[r.skill_id] ??= {};
+        map[r.skill_id][r.agent_key] = (map[r.skill_id][r.agent_key] || 0) + 1;
+      }
+      return map;
+    },
+  });
+  const agentLabel = (k: string) => k.startsWith("custom:") ? "agente personalizado" : k.startsWith("squad:") ? `squad (${k.slice(6)})` : k;
+
+  const runAb = async () => {
+    if (!editing?.id) return;
+    setAbBusy(true);
+    try {
+      const r = await invokeFunction<{ result: any }>("skill-ab-test", { skillId: editing.id, prompt: abPrompt });
+      setAbResult(r.result);
+      qc.invalidateQueries({ queryKey: ["library-skills"] });
+    } catch (e: any) { toast.error(e.message || "Erro no teste"); } finally { setAbBusy(false); }
+  };
+
   const activeCount = requests?.filter((r) => r.status === "pending" || r.status === "generating").length ?? 0;
   useEffect(() => { qc.invalidateQueries({ queryKey: ["library-skills"] }); }, [activeCount]);
 
@@ -96,6 +125,7 @@ export function SkillsLibraryPanel() {
     const { data } = await db.from("library_skill_files").select("*").eq("skill_id", s.id).order("sort_order");
     setFiles((data || []) as SkillFile[]);
     setScope((s.agent_slugs || []).join(", "));
+    setAbResult(s.ab_result || null); setAbPrompt(s.ab_result?.prompt || "");
     setEditing(s);
   };
 
@@ -236,6 +266,17 @@ export function SkillsLibraryPanel() {
                   <span className="text-xs text-white/40">v{s.version || 1} · {s.usage_count} usos · {s.agent_slugs?.length ? s.agent_slugs.join(", ") : "todos os agentes"}</span>
                 </div>
                 <p className="text-sm text-white/50 truncate">{s.description}</p>
+                {usageBySkill?.[s.id] && (
+                  <p className="text-[11px] text-white/35 truncate">
+                    30 dias: {Object.entries(usageBySkill[s.id]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${agentLabel(k)} (${n})`).join(" · ")}
+                  </p>
+                )}
+                {s.ab_result && (
+                  <p className="text-[11px] text-white/35">
+                    Teste A/B: {s.ab_result.winner === "with_skill" ? "com a skill venceu" : s.ab_result.winner === "without_skill" ? "sem a skill venceu" : "empate"}
+                    {" "}({s.ab_result.score_with}/10 vs {s.ab_result.score_without}/10)
+                  </p>
+                )}
               </button>
               <Button size="icon" variant="ghost" title="Duplicar" onClick={() => duplicate(s)}><Copy className="h-4 w-4" /></Button>
               <Button size="icon" variant="ghost" title="Excluir" onClick={() => remove(s)}><Trash2 className="h-4 w-4" /></Button>
@@ -288,6 +329,28 @@ export function SkillsLibraryPanel() {
                 onChange={(e) => setScope(e.target.value)} />
               <Textarea rows={12} className="font-mono text-xs" placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"
                 value={editing.instructions_md} onChange={(e) => setEditing({ ...editing, instructions_md: e.target.value })} />
+
+              {editing.id && (
+                <div className="rounded-md border border-white/10 p-3 space-y-2">
+                  <span className="text-sm font-medium flex items-center gap-1.5"><FlaskConical className="h-4 w-4" /> Teste A/B (com × sem a skill)</span>
+                  <p className="text-xs text-white/40">Escreva um pedido típico. O sistema responde com e sem a skill (salve antes se editou) e um juiz às cegas compara.</p>
+                  <Textarea rows={3} placeholder="Ex.: Calcule a ASC de um paciente de 70 kg e 170 cm para carboplatina…" value={abPrompt} onChange={(e) => setAbPrompt(e.target.value)} />
+                  <Button size="sm" variant="outline" disabled={abBusy || abPrompt.trim().length < 5} onClick={runAb}>
+                    {abBusy ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <FlaskConical className="h-4 w-4 mr-1.5" />} {abBusy ? "Testando (até 1 min)…" : "Rodar teste"}
+                  </Button>
+                  {abResult && (
+                    <div className="text-sm space-y-2">
+                      <p>
+                        <b>{abResult.winner === "with_skill" ? "Com a skill venceu" : abResult.winner === "without_skill" ? "Sem a skill venceu" : "Empate"}</b>
+                        {" "}— com skill {abResult.score_with}/10 · sem skill {abResult.score_without}/10
+                      </p>
+                      <p className="text-white/60">{abResult.reasoning}</p>
+                      <details><summary className="cursor-pointer text-white/50">Resposta com a skill</summary><pre className="whitespace-pre-wrap text-xs text-white/70 mt-1">{abResult.answer_with}</pre></details>
+                      <details><summary className="cursor-pointer text-white/50">Resposta sem a skill</summary><pre className="whitespace-pre-wrap text-xs text-white/70 mt-1">{abResult.answer_without}</pre></details>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">

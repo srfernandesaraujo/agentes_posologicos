@@ -3,6 +3,7 @@
 // responsável por provar que o usuário é o dono (aqui, loadOwnedMission confere owner_id).
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getOrderedKeysForUser, callWithFallback, estimateCost, logAiUsage } from "./llmProvider.ts";
+import { buildSkillsContext } from "./skillRouter.ts";
 import {
   planTasks, pickReadyTasks, budgetState, buildTaskUserMessage, formDisplay, buildRevisionInstructions,
   measureScript, parseDurationRange, durationNote, reviewRequestsAdjustments, extractOwnerQuestion, MAX_OWNER_QUESTIONS,
@@ -272,8 +273,15 @@ async function runTask(admin: SupabaseClient, mission: any, claimed: any, userId
 
   // Teto alto de tokens: modelos com raciocínio gastam parte do teto "pensando" e cortavam a resposta no meio.
   const baseMessages = [{ role: "user", content: userMessage }];
+  // Biblioteca de skills aprovadas para esta etapa (falha silenciosa; squads só consomem).
+  const skillsBlock = await buildSkillsContext(admin, {
+    agentSlug: `squad:${agent.role || agent.name || "agente"}`, userId: mission.owner_id || null,
+    input: `${claimed.title}
+${claimed.instructions || ""}`, allowGeneration: false,
+  });
+  const agentSystemPrompt = `${agent.system_prompt}${skillsBlock}`;
   const first = await callWithFallback(admin, keys, {
-    systemPrompt: agent.system_prompt, messages: baseMessages, temperature: 0.6, mode: "text", maxTokens: SQUAD_MAX_TOKENS, deadlineAt,
+    systemPrompt: agentSystemPrompt, messages: baseMessages, temperature: 0.6, mode: "text", maxTokens: SQUAD_MAX_TOKENS, deadlineAt,
   });
   if (!first || !first.ok || !first.output) {
     // Sem resposta (provedor lento ou prazo da função esgotado): a etapa volta para a fila e recomeça em outra chamada.
@@ -294,7 +302,7 @@ async function runTask(admin: SupabaseClient, mission: any, claimed: any, userId
   let cost = estimateCost(first.model!, first.tokensInput, first.tokensOutput);
   for (let i = 0; i < MAX_CONTINUATIONS && finish === "length"; i++) {
     const more = await callWithFallback(admin, keys, {
-      systemPrompt: agent.system_prompt, temperature: 0.6, mode: "text", maxTokens: SQUAD_MAX_TOKENS, deadlineAt,
+      systemPrompt: agentSystemPrompt, temperature: 0.6, mode: "text", maxTokens: SQUAD_MAX_TOKENS, deadlineAt,
       messages: [...baseMessages, { role: "assistant", content: output }, { role: "user", content: "Sua resposta foi cortada. Continue EXATAMENTE de onde parou, sem repetir nada e sem comentários." }],
     });
     if (!more || !more.ok || !more.output) break;
