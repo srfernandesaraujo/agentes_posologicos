@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { SystemUpdatesManager } from "@/components/admin/SystemUpdatesManager";
 import { SupportTicketsPanel } from "@/components/admin/SupportTicketsPanel";
+import { SkillsLibraryPanel } from "@/components/admin/SkillsLibraryPanel";
 import { OsceCertificationPanel } from "@/components/admin/OsceCertificationPanel";
 import { AgentBackupPanel } from "@/components/agents/AgentBackupPanel";
 import { toast } from "sonner";
@@ -318,6 +319,9 @@ export default function Admin() {
           </TabsTrigger>
           <TabsTrigger value="unlimited" className="data-[state=active]:bg-white/10 data-[state=active]:text-white text-white/50">
             <Crown className="h-4 w-4 mr-1.5" /> Convidados
+          </TabsTrigger>
+          <TabsTrigger value="skills" className="data-[state=active]:bg-white/10 data-[state=active]:text-white text-white/50">
+            <Bot className="h-4 w-4 mr-1.5" /> Skills
           </TabsTrigger>
           <TabsTrigger value="suporte" className="data-[state=active]:bg-white/10 data-[state=active]:text-white text-white/50">
             <LifeBuoy className="h-4 w-4 mr-1.5" /> Suporte
@@ -741,6 +745,11 @@ export default function Admin() {
               ))
             )}
           </div>
+        </TabsContent>
+
+        {/* SKILLS TAB */}
+        <TabsContent value="skills" className="space-y-4">
+          <SkillsLibraryPanel />
         </TabsContent>
 
         {/* SUPPORT TAB */}

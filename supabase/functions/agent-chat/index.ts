@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "npm:fflate@0.8.2";
 import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
+import { buildSkillsContext } from "../_shared/skillRouter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7747,6 +7748,16 @@ Deno.serve(async (req) => {
       } catch (kbError) {
         console.warn("Native agent KB fetch error:", kbError.message);
       }
+
+      // Biblioteca de skills: roteador escolhe skills aprovadas relevantes (falha silenciosa).
+      try {
+        systemPrompt += await buildSkillsContext(createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), {
+          agentSlug: builtInAgent.slug,
+          userId: userId || null,
+          input,
+          history: conversationHistory,
+        });
+      } catch (_) { /* ignore */ }
 
       const userContent = buildUserMessage(enrichedInput, files);
       const messages = [
