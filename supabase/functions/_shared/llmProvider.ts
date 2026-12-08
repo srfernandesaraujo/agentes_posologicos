@@ -256,6 +256,10 @@ export async function callProvider(params: CallProviderParams): Promise<CallProv
     if (/flash/.test(effectiveModel)) body.reasoning_effort = "none";
     else body.max_tokens = (maxTokens ?? DEFAULT_MAX_TOKENS) + 2048;
   }
+  // Gemini 3 Pro também raciocina antes de responder (não dá para desligar) e esses tokens contam no teto.
+  if (provider === "google" && /gemini-3.*pro/.test(effectiveModel) && mode !== "tools") {
+    body.max_tokens = (maxTokens ?? DEFAULT_MAX_TOKENS) + 4096;
+  }
   if (mode === "tools" && tools) {
     body.tools = tools;
     if (toolChoice) body.tool_choice = toolChoice;

@@ -65,7 +65,7 @@ Critérios: correção técnica (erros pesam muito), completude, seguimento de p
 Responda SOMENTE com JSON: {"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases"}`;
     const runJudge = (strong: boolean) => callWithFallback(admin, keys, {
       messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 3000, timeoutMs: 55000,
-      modelOverridePerProvider: strong ? { google: "gemini-2.5-pro", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" } : undefined,
+      modelOverridePerProvider: strong ? { google: "gemini-3.1-pro-preview", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" } : undefined,
     });
     // Modelo forte primeiro; se falhar ou vier sem JSON válido, repete com o modelo padrão da chave.
     let judge = await runJudge(true);

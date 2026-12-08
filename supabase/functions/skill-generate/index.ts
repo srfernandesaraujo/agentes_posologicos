@@ -16,7 +16,7 @@ const json = (b: unknown, status = 200) =>
 
 // Modelos mais fortes por provedor (o "agente master"); o restante usa o padrão da chave.
 const STRONG_MODELS: Record<string, string> = {
-  google: "gemini-2.5-pro",
+  google: "gemini-3.1-pro-preview", // 2.5-pro devolve 404 em contas novas
   openai: "gpt-4o",
   anthropic: "claude-sonnet-4-20250514",
   openrouter: "google/gemini-2.5-pro",
