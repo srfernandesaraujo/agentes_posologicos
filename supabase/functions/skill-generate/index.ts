@@ -65,15 +65,19 @@ async function generate(admin: any, requestId: string) {
 
     const keys = await getOrderedKeysWithAdminFallback(admin, null);
     if (!keys.length) return await fail("Nenhuma chave de IA disponível na conta admin");
-    const call = (prompt: string, maxTokens: number, timeoutMs: number) => callWithFallback(admin, keys, {
+    const call = (prompt: string, maxTokens: number, timeoutMs: number, strong: boolean) => callWithFallback(admin, keys, {
       messages: [{ role: "user", content: prompt }], temperature: 0.3, mode: "json", maxTokens, timeoutMs,
-      modelOverridePerProvider: STRONG_MODELS,
+      modelOverridePerProvider: strong ? STRONG_MODELS : undefined,
     });
 
     // 1) Plano
-    const planRes = await call(PLAN_PROMPT(req.topic, req.details || ""), 1500, 45000);
+    // (planejar é tarefa simples: modelo rápido, com folga de tokens)
+    const planRes = await call(PLAN_PROMPT(req.topic, req.details || ""), 3000, 45000, false);
     const plan = planRes?.ok ? parseJsonLoose<any>(planRes.output || "") : null;
-    if (!plan) return await fail("Não consegui planejar a skill (resposta inválida do modelo)");
+    if (!plan) {
+      console.warn("skill-generate plan raw:", planRes?.ok ? (planRes.output || "").slice(0, 500) : planRes?.errorText);
+      return await fail(`Não consegui planejar a skill: ${planRes?.ok ? `resposta inválida (${(planRes.output || "").slice(0, 120)})` : (planRes?.errorText || "nenhum provedor respondeu")}`);
+    }
 
     // 2) Evidência (busca feita por código; o modelo só recebe o que voltou)
     const articles: PubmedArticle[] = [];
@@ -87,10 +91,17 @@ async function generate(admin: any, requestId: string) {
     }
 
     // 3) Redação
-    const wr = await call(WRITE_PROMPT(req.topic, req.details || "", plan, pubmedBlock), 14000, 100000);
+    const writePrompt = WRITE_PROMPT(req.topic, req.details || "", plan, pubmedBlock);
+    let wr = await call(writePrompt, 14000, 100000, true);
+    let gen = wr?.ok ? normalizeGenerated(parseJsonLoose<any>(wr.output || "")) : null;
+    if (!gen) {
+      // Modelo forte falhou ou veio inválido: tenta uma vez com o modelo padrão.
+      console.warn("skill-generate: redação forte falhou, tentando modelo padrão:", wr?.ok ? (wr.output || "").slice(0, 300) : wr?.errorText);
+      wr = await call(writePrompt, 14000, 100000, false);
+      gen = wr?.ok ? normalizeGenerated(parseJsonLoose<any>(wr.output || "")) : null;
+    }
     if (!wr?.ok) return await fail(`Falha na redação: ${wr?.errorText || "sem resposta dos provedores"}`);
-    const gen = normalizeGenerated(parseJsonLoose<any>(wr.output || ""));
-    if (!gen) return await fail("A skill gerada veio incompleta ou em formato inválido");
+    if (!gen) return await fail(`A skill gerada veio incompleta ou em formato inválido (${(wr.output || "").slice(0, 120)})`);
 
     // 4) Pós-processamento: remove PMIDs que o modelo citou fora da busca
     const allowed = articles.map((a) => a.pmid);
