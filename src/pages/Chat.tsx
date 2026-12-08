@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, createRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { mathRemarkPlugins, mathRehypePlugins } from "@/lib/markdownMath";
 import { ChartBlock } from "@/components/chat/ChartRenderer";
 import MindMapRenderer, { detectMindMap } from "@/components/chat/MindMapRenderer";
 import { supabase } from "@/integrations/supabase/client";
@@ -169,7 +169,7 @@ function ChatMessageContent({ content }: { content: string }) {
         ) : part.type === "mindmap" ? (
           <MindMapRenderer key={i} content={part.content} />
         ) : (
-          <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={messageMarkdownComponents}>{sanitizeMarkdownTables(part.content)}</ReactMarkdown>
+          <ReactMarkdown key={i} remarkPlugins={mathRemarkPlugins} rehypePlugins={mathRehypePlugins} components={messageMarkdownComponents}>{sanitizeMarkdownTables(part.content)}</ReactMarkdown>
         )
       )}
     </>
