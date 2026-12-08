@@ -63,12 +63,22 @@ ${B.slice(0, 7000)}
 
 Critérios: correção técnica (erros pesam muito), completude, seguimento de procedimento, clareza, segurança clínica (não inventar números/citações).
 Responda SOMENTE com JSON: {"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases"}`;
-    const judge = await callWithFallback(admin, keys, {
-      messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 1500, timeoutMs: 55000,
-      modelOverridePerProvider: { google: "gemini-2.5-pro", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" },
+    const runJudge = (strong: boolean) => callWithFallback(admin, keys, {
+      messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 3000, timeoutMs: 55000,
+      modelOverridePerProvider: strong ? { google: "gemini-2.5-pro", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" } : undefined,
     });
-    const verdict = judge?.ok ? parseJsonLoose<any>(judge.output || "") : null;
-    if (!verdict) return json({ error: `Juiz não respondeu: ${judge?.errorText || "resposta inválida"}` }, 502);
+    // Modelo forte primeiro; se falhar ou vier sem JSON válido, repete com o modelo padrão da chave.
+    let judge = await runJudge(true);
+    let verdict = judge?.ok ? parseJsonLoose<any>(judge.output || "") : null;
+    if (!verdict) {
+      console.warn("skill-ab-test: juiz forte falhou:", judge?.ok ? (judge.output || "").slice(0, 300) : judge?.errorText);
+      judge = await runJudge(false);
+      verdict = judge?.ok ? parseJsonLoose<any>(judge.output || "") : null;
+    }
+    if (!verdict) {
+      const why = judge?.ok ? `resposta sem JSON válido (${(judge.output || "").slice(0, 150)})` : (judge?.errorText || "nenhum provedor respondeu");
+      return json({ error: `Juiz não respondeu: ${why}` }, 502);
+    }
 
     const withIsA = swap;
     const scoreWith = Number(withIsA ? verdict.score_a : verdict.score_b);
