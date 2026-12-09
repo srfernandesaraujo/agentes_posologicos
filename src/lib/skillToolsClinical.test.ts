@@ -53,3 +53,18 @@ describe("skillTools: lote clínico", () => {
     expect(r.ok && r.warnings.join(" ")).toContain("MELD-Na não calculado");
   });
 });
+
+import { schwartzBedside } from "../../supabase/functions/_shared/skillTools";
+describe("Schwartz bedside", () => {
+  it("0,413 × 120 cm ÷ 0,5 mg/dL = 99,1", () => {
+    expect(schwartzBedside(120, 0.5)).toBeCloseTo(99.12, 2);
+    expect(run("calc_schwartz", { altura_cm: 120, creatinina_mg_dl: 0.5, idade: 8 })).toContain("99,1");
+  });
+  it("avisos de faixa etária e dados faltantes", () => {
+    const w = (p: any) => { const r = SKILL_TOOLS.calc_schwartz.run(p); return r.ok ? r.warnings.join(" ") : ""; };
+    expect(w({ altura_cm: 60, creatinina_mg_dl: 0.3, idade: 0.5 })).toContain("< 1 ano");
+    expect(w({ altura_cm: 170, creatinina_mg_dl: 0.8, idade: 18 })).toContain("U25");
+    expect(w({ altura_cm: 120, creatinina_mg_dl: 0.5 })).toContain("Idade não informada");
+    expect(SKILL_TOOLS.calc_schwartz.missing({ altura_cm: 120 })).toEqual(["creatinina sérica (mg/dL)"]);
+  });
+});

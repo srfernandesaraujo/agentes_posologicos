@@ -478,8 +478,35 @@ const calcMeld: SkillTool = {
   },
 };
 
+
+/** Schwartz bedside (CKiD 2009): TFG pediátrica em mL/min/1,73 m². Schwartz et al., JASN 2009. */
+export function schwartzBedside(heightCm: number, scrMgDl: number): number { return (0.413 * heightCm) / scrMgDl; }
+const calcSchwartz: SkillTool = {
+  name: "calc_schwartz",
+  title: "TFG pediátrica (Schwartz bedside, CKiD 2009)",
+  description: "TFG estimada em criança/adolescente: 0,413 × altura (cm) ÷ creatinina (mg/dL). Derivada para 1–16 anos com DRC leve a moderada. Informe a idade para o aviso de faixa.",
+  params: [
+    { name: "altura_cm", label: "altura (cm)", type: "number", unit: "cm", min: 40, max: 210, description: "altura em cm" },
+    { name: "creatinina_mg_dl", label: "creatinina sérica (mg/dL)", type: "number", unit: "mg/dL", min: 0.1, max: 15, description: "creatinina sérica em mg/dL" },
+    { name: "idade", label: "idade (anos)", type: "number", unit: "anos", min: 0, max: 30, description: "idade em anos (use fração para lactentes, ex.: 6 meses = 0.5); omita se não informada" },
+  ],
+  missing: (p) => need(p, [["altura_cm", "altura (cm)"], ["creatinina_mg_dl", "creatinina sérica (mg/dL)"]]),
+  run(p) {
+    const e = schwartzBedside(p.altura_cm, p.creatinina_mg_dl);
+    const warnings = ["Estimativa normalizada por 1,73 m². Vale para creatinina estável e método de dosagem enzimático ou calibrado (IDMS). Para dose de fármaco, confira qual medida a bula usa."];
+    if (has(p.idade)) {
+      if (p.idade < 1) warnings.push("Idade < 1 ano: fora da faixa de derivação (1–16 anos); a estimativa é menos confiável em lactentes.");
+      else if (p.idade > 16) warnings.push("Idade > 16 anos: a equação bedside subestima a TFG em adolescentes mais velhos e jovens adultos; a equação CKiD U25 é preferida até 25 anos.");
+    } else warnings.push("Idade não informada: confirme que o paciente tem entre 1 e 16 anos (faixa de derivação).");
+    return {
+      ok: true, warnings, results: [`TFG (Schwartz bedside) = ${fmt(e, 1)} mL/min/1,73 m²`],
+      formula: "eGFR = 0,413 × altura (cm) ÷ creatinina sérica (mg/dL) (Schwartz et al., 2009)",
+    };
+  },
+};
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 
