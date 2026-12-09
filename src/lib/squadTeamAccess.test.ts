@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  TEAM_MAX_MEMBERS, canAddMember, editorSafeChatMessage, editorThreadAllowed, memberQuota, canDoTeam, checkTeamInvite, clampMemberCap, memberWithinCap, normalizeTeamRole,
+  TEAM_MAX_MEMBERS, canAddMember, editorMissionCap, editorOwnsMission, editorSafeChatMessage, editorThreadAllowed, memberQuota, canDoTeam, checkTeamInvite, clampMemberCap, memberWithinCap, normalizeTeamRole,
   requiresHealthAck, resolveTeamRole, teamAccessAllowed, teamDisplayName, type TeamRole,
 } from "../../supabase/functions/_shared/squadTeamAccess";
 
@@ -152,5 +152,37 @@ describe("D3 parte 1: editor conversa e cuida da memória", () => {
     expect(memberQuota(0, 0).state).toBe("exceeded");
     expect(memberQuota(NaN, 2).spentUsd).toBe(0);
     expect(memberQuota(0.5, 2).remainingUsd).toBe(1.5);
+  });
+});
+
+describe("D3 parte 2: editor conduz as próprias missões", () => {
+  const MISSION = ["mission_start", "mission_run", "mission_decide", "mission_answer"];
+  it("só o editor tem as ações de missão; leitor e estranho não", () => {
+    for (const a of MISSION) {
+      expect(canDoTeam("editor", a)).toBe(true);
+      expect(canDoTeam("viewer", a)).toBe(false);
+      expect(canDoTeam("none", a)).toBe(false);
+    }
+  });
+  it("editor segue sem raise_cap, agendamento, nota livre e memória do motor, nem apagar", () => {
+    for (const a of ["raise_cap", "set_schedule", "update_memory", "delete_squad", "create_squad", "memory_pin"]) expect(canDoTeam("editor", a)).toBe(false);
+  });
+  it("teto da missão do editor: o menor entre o pedido e o que sobra da cota, em passos de 0,05", () => {
+    expect(editorMissionCap(0.5, 2)).toBe(0.5);
+    expect(editorMissionCap(1, 0.42)).toBe(0.4);
+    expect(editorMissionCap(1, 0.05)).toBe(0.05);
+    expect(editorMissionCap(1, 0.04)).toBe(0);
+    expect(editorMissionCap(1, 0)).toBe(0);
+    expect(editorMissionCap(0.03, 2)).toBe(0);
+    expect(editorMissionCap(NaN, 2)).toBe(0);
+    expect(editorMissionCap(1, NaN)).toBe(0);
+    expect(editorMissionCap(1, -3)).toBe(0);
+  });
+  it("editor só conduz missão que ele abriu: do dono, de outro colega ou agendada (sem autor) não", () => {
+    expect(editorOwnsMission("e1", "e1")).toBe(true);
+    expect(editorOwnsMission("e2", "e1")).toBe(false);
+    expect(editorOwnsMission(null, "e1")).toBe(false);
+    expect(editorOwnsMission(undefined, "e1")).toBe(false);
+    expect(editorOwnsMission("", "")).toBe(false);
   });
 });

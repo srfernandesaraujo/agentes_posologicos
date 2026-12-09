@@ -18,7 +18,7 @@ export const TEAM_NAME_MAX = 40;
 /** Ações permitidas por papel. Fora da lista é recusado. `accept_invite` e `invite_info` não passam por aqui (quem pede ainda não é membro). */
 const ALLOWED: Record<TeamRole, ReadonlySet<string>> = {
   owner: new Set(["view", "mission", "memory_list", "create_invite", "revoke_invite", "list_members", "remove_member", "set_member_cap", "set_member_role", "ack_health"]),
-  editor: new Set(["view", "mission", "leave", "chat_send", "chat_history", "memory_list", "memory_add", "memory_update"]),
+  editor: new Set(["view", "mission", "leave", "chat_send", "chat_history", "memory_list", "memory_add", "memory_update", "mission_start", "mission_run", "mission_decide", "mission_answer"]),
   viewer: new Set(["view", "mission", "leave"]),
   none: new Set(),
 };
@@ -119,4 +119,17 @@ export function memberQuota(spentUsd: number, capUsd: number): MemberQuota {
   const cap = Number.isFinite(capUsd) && capUsd > 0 ? capUsd : 0;
   const state = spent >= cap ? "exceeded" : spent >= cap * 0.8 ? "warn" : "ok";
   return { spentUsd: Math.round(spent * 1e6) / 1e6, capUsd: cap, remainingUsd: Math.max(0, Math.round((cap - spent) * 1e6) / 1e6), state };
+}
+
+/** Maior teto de missão que o editor pode pedir: o que sobra da cota, em passos de US$ 0,05. Menos de US$ 0,05 = não abre missão. */
+export function editorMissionCap(requestedUsd: number, remainingUsd: number): number {
+  const remaining = Math.floor((Number.isFinite(remainingUsd) ? Math.max(0, remainingUsd) : 0) * 20 + 1e-9) / 20;
+  const req = Number.isFinite(requestedUsd) ? requestedUsd : 0;
+  const cap = Math.min(req, remaining);
+  return cap >= 0.05 ? Math.round(cap * 100) / 100 : 0;
+}
+
+/** O editor só conduz (executa, aprova, responde) as missões que ele mesmo abriu: o custo dessas missões é da cota dele. */
+export function editorOwnsMission(missionActorId: string | null | undefined, userId: string): boolean {
+  return !!missionActorId && !!userId && missionActorId === userId;
 }

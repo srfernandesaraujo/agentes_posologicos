@@ -453,7 +453,7 @@ export async function captureMemories(
 // ---------- Aprovar ou pedir ajustes ----------
 
 export async function decideMission(
-  admin: SupabaseClient, missionId: string, userId: string, decision: "approve" | "changes", comment: string,
+  admin: SupabaseClient, missionId: string, userId: string, decision: "approve" | "changes", comment: string, actor?: string,
 ) {
   const mission = await loadOwnedMission(admin, missionId, userId);
   if (mission.status !== "awaiting_approval") throw new HttpError(409, "A missão não está aguardando a sua decisão");
@@ -466,7 +466,7 @@ export async function decideMission(
   if (decision === "approve") {
     await admin.from("squad_deliverables").update({ status: "approved" }).eq("id", finalDeliv.id);
     await admin.from("squad_missions").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", mission.id);
-    await emit(admin, mission, { type: "mission_approved", text: "Você aprovou a entrega final." });
+    await emit(admin, mission, { type: "mission_approved", text: actor ? `${actor} aprovou a entrega final.` : "Você aprovou a entrega final." });
     return { status: "completed" };
   }
 
@@ -479,18 +479,18 @@ export async function decideMission(
   await admin.from("squad_deliverables").update({ status: "changes_requested" }).eq("id", finalDeliv.id);
   await admin.from("squad_tasks").insert({
     mission_id: mission.id, owner_id: userId, agent_id: lastTask.agent_id, position: lastTask.position + 1,
-    depends_on_position: lastTask.position, title: "Ajustes pedidos pelo dono",
+    depends_on_position: lastTask.position, title: actor ? `Ajustes pedidos por ${actor}` : "Ajustes pedidos pelo dono",
     instructions: buildRevisionInstructions(text, finalDeliv.content), deliverable_spec: { ...spec, final: true },
   });
   await admin.from("squad_missions").update({ status: "running" }).eq("id", mission.id);
-  await emit(admin, mission, { type: "changes_requested", text: "Você pediu ajustes na entrega final.", payload: { comment: text } });
+  await emit(admin, mission, { type: "changes_requested", text: actor ? `${actor} pediu ajustes na entrega final.` : "Você pediu ajustes na entrega final.", payload: { comment: text } });
   inBackground(captureMemories(admin, mission, userId, { source: "changes", ownerText: text, about: finalDeliv.title }));
   return { status: "running" };
 }
 
 // ---------- Responder uma pergunta do squad ----------
 
-export async function answerQuestion(admin: SupabaseClient, questionId: string, userId: string, answer: string) {
+export async function answerQuestion(admin: SupabaseClient, questionId: string, userId: string, answer: string, actor?: string) {
   const text = answer.trim();
   if (!text) throw new HttpError(400, "Escreva a sua resposta");
   if (text.length > 2000) throw new HttpError(400, "Resposta acima de 2000 caracteres");
@@ -503,7 +503,7 @@ export async function answerQuestion(admin: SupabaseClient, questionId: string, 
     const { count } = await admin.from("squad_questions").select("id", { count: "exact", head: true }).eq("mission_id", mission.id).eq("status", "open");
     if (!count) await admin.from("squad_missions").update({ status: "running" }).eq("id", mission.id);
   }
-  await emit(admin, mission, { type: "question_answered", agentId: q.agent_id, text: text.slice(0, 120), payload: { question_id: q.id } });
+  await emit(admin, mission, { type: "question_answered", agentId: q.agent_id, text: (actor ? `${actor}: ` : "") + text.slice(0, 120), payload: { question_id: q.id, ...(actor ? { answered_by: actor } : {}) } });
   inBackground(captureMemories(admin, mission, userId, { source: "answer", ownerText: text, about: q.question }));
   return { status: "running" };
 }

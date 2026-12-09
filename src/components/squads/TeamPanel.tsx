@@ -52,7 +52,7 @@ export function TeamPanel({ squad }: { squad: Squad }) {
         <h3 className="text-sm font-semibold text-white/70">Colegas neste squad</h3>
         <p className="mt-1 text-xs text-white/50">
           Convide até 5 pessoas com conta no Posologia. Você paga o uso dos agentes com as suas chaves. Editor e leitor veem este squad e nada mais seu.
-          O leitor só acompanha. O editor conversa no #time e cuida da memória, gastando da sua cota mensal (as missões chegam na próxima etapa).
+          O leitor só acompanha. O editor conversa no #time, cuida da memória e abre e conduz as próprias missões, gastando da sua cota mensal; o teto de cada missão dele não passa do que sobra da cota.
         </p>
       </div>
 

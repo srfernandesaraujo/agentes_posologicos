@@ -26,11 +26,15 @@ export function useSharedSquads() {
 
 export interface SharedMissionSummary {
   id: string; briefing: string; status: string; trigger: string; created_at: string; completed_at: string | null;
+  /** Missão aberta por este colega (só nelas o editor executa, aprova e responde). */
+  mine?: boolean;
 }
 export interface SharedSquadView {
   role: TeamRole;
   squad: { id: string; name: string; kind: "mission" | "continuous"; environment: string; template_slug: string; sensitivity: string; created_at: string };
   agents: SquadAgent[];
+  /** Cota mensal do editor (nulo para leitor e dono). */
+  quota: MemberQuotaInfo | null;
   missions: SharedMissionSummary[];
   memories: { id: string; kind: string; content: string; pinned: boolean; created_at: string }[];
   people: { name: string; role: TeamRole }[];
@@ -50,6 +54,7 @@ export interface SharedMissionDetail {
   tasks: { id: string; agent_id: string; position: number; title: string; status: string; duration_ms: number | null }[];
   deliverables: { id: string; agent_id: string | null; title: string; kind: string; version: number; status: string; content: string; created_at: string }[];
   events: SquadEvent[];
+  questions: { id: string; agent_id: string | null; question: string; options: string[]; why: string | null; status: "open" | "answered"; answer: string | null; created_at: string }[];
 }
 
 export function useSharedMission(squadId?: string, missionId?: string | null) {

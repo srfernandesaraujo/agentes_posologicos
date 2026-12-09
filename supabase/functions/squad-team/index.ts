@@ -17,7 +17,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { HttpError } from "../_shared/squadRunner.ts";
 import { isDuplicateMemory, maskPii, maskSecrets, MEMORY_KINDS, MEMORY_MAX_CHARS } from "../_shared/squadCore.ts";
 import {
-  TEAM_INVITE_TTL_MS, TEAM_MAX_ACTIVE_INVITES, TEAM_MAX_MEMBERS, canAddMember, canDoTeam, checkTeamInvite, clampMemberCap, hashInviteToken,
+  TEAM_INVITE_TTL_MS, TEAM_MAX_ACTIVE_INVITES, memberQuota, TEAM_MAX_MEMBERS, canAddMember, canDoTeam, checkTeamInvite, clampMemberCap, hashInviteToken,
   looksLikeInviteToken, newInviteToken, normalizeTeamRole, requiresHealthAck, resolveTeamRole, teamAccessAllowed, teamDisplayName,
 } from "../_shared/squadTeamAccess.ts";
 
@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
     if (!UUID.test(squadId)) throw new HttpError(404, "Squad não encontrado");
     const { data: squad } = await admin.from("squads").select("id, name, owner_id, sensitivity, kind, environment, template_slug, team_health_ack_at, created_at").eq("id", squadId).maybeSingle();
     if (!squad) throw new HttpError(404, "Squad não encontrado");
-    const { data: members } = await admin.from("squad_members").select("user_id, role").eq("squad_id", squadId);
+    const { data: members } = await admin.from("squad_members").select("user_id, role, monthly_cap_usd").eq("squad_id", squadId);
     const role = resolveTeamRole(authUser.id, squad.owner_id, (members || []) as { user_id: string; role: string }[]);
     if (!canDoTeam(role, action)) {
       if (role === "none") throw new HttpError(404, "Squad não encontrado");
@@ -140,12 +140,20 @@ Deno.serve(async (req) => {
       const { data: ownerProf } = await admin.from("profiles").select("display_name").eq("user_id", squad.owner_id).maybeSingle();
       const { data: agents } = await admin.from("squad_agents").select("id, slug, name, role, room, sort_order").eq("squad_id", squadId).order("sort_order");
       // Sem custo, tokens, formulário bruto nem erros internos: só o que o colega precisa para acompanhar.
-      const { data: missions } = await admin.from("squad_missions").select("id, briefing, status, trigger, created_at, completed_at").eq("squad_id", squadId).order("created_at", { ascending: false }).limit(30);
+      const { data: missions } = await admin.from("squad_missions").select("id, briefing, status, trigger, created_at, completed_at, actor_id").eq("squad_id", squadId).order("created_at", { ascending: false }).limit(30);
+      // Cota do editor (o teto do dono e o gasto total não são mostrados) e quais missões são dele.
+      const me = (members || []).find((m: any) => m.user_id === authUser.id) as { monthly_cap_usd: number | string } | undefined;
+      let quota = null;
+      if (role === "editor" && me) {
+        const { data: spent } = await admin.rpc("squad_member_month_spend", { p_squad: squadId, p_user: authUser.id, p_since: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString() });
+        quota = memberQuota(Number(spent || 0), Number(me.monthly_cap_usd));
+      }
       const { data: memories } = await admin.from("squad_memories").select("id, kind, content, pinned, created_at").eq("squad_id", squadId).eq("status", "active").order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(100);
       return json({
         role,
         squad: { id: squad.id, name: squad.name, kind: squad.kind, environment: squad.environment, template_slug: squad.template_slug, sensitivity: squad.sensitivity, created_at: squad.created_at },
-        agents: agents || [], missions: missions || [], memories: memories || [],
+        agents: agents || [], quota, memories: memories || [],
+        missions: (missions || []).map(({ actor_id, ...m }: any) => ({ ...m, mine: !!actor_id && actor_id === authUser.id })),
         people: [{ name: teamDisplayName(ownerProf?.display_name, "Dono"), role: "owner" }, ...((people || []) as any[]).map((p) => ({ name: p.display_name, role: p.role }))],
       });
     }
@@ -153,12 +161,14 @@ Deno.serve(async (req) => {
       const missionId = String(body?.missionId || "");
       if (!UUID.test(missionId)) throw new HttpError(404, "Missão não encontrada");
       // A missão precisa ser DESTE squad: o squadId do pedido já foi autorizado, o missionId não.
-      const { data: mission } = await admin.from("squad_missions").select("id, briefing, status, trigger, created_at, completed_at").eq("id", missionId).eq("squad_id", squadId).maybeSingle();
+      const { data: mission } = await admin.from("squad_missions").select("id, briefing, status, trigger, created_at, completed_at, actor_id").eq("id", missionId).eq("squad_id", squadId).maybeSingle();
       if (!mission) throw new HttpError(404, "Missão não encontrada");
+      const { actor_id: missionActor, ...missionSafe } = mission as any;
+      const { data: questions } = await admin.from("squad_questions").select("id, agent_id, question, options, why, status, answer, created_at").eq("mission_id", missionId).order("created_at");
       const { data: tasks } = await admin.from("squad_tasks").select("id, agent_id, position, title, status, duration_ms").eq("mission_id", missionId).order("position");
       const { data: deliverables } = await admin.from("squad_deliverables").select("id, agent_id, title, kind, version, status, content, created_at").eq("mission_id", missionId).eq("squad_id", squadId).order("created_at");
       const { data: events } = await admin.from("squad_events").select("id, mission_id, agent_id, type, text, room, payload, created_at").eq("mission_id", missionId).eq("squad_id", squadId).order("id", { ascending: false }).limit(300);
-      return json({ mission, tasks: tasks || [], deliverables: deliverables || [], events: events || [] });
+      return json({ mission: { ...missionSafe, mine: !!missionActor && missionActor === authUser.id }, tasks: tasks || [], deliverables: deliverables || [], events: events || [], questions: questions || [] });
     }
 
     // ---------- memória (editor e dono): a escrita do editor passa por aqui, com os mesmos filtros do motor ----------

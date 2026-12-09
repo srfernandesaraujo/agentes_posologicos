@@ -6,6 +6,8 @@
 //   run_all        { missionId }                     → encadeia tarefas até o limite de tempo; devolve hasMore
 //   raise_cap      { missionId, costCapUsd }         → aumenta o teto e retoma uma missão pausada
 //   decide         { missionId, decision, comment? } → "approve" ou "changes" na entrega final
+//   (Fase D) o colega EDITOR pode start_mission, run_next, run_all, decide e answer_question, só nas missões que ele abriu, com o
+//   teto da missão limitado ao que sobra da cota mensal dele; as demais ações seguem só do dono.
 //   answer_question{ questionId, answer }            → responde uma pergunta do squad e retoma a missão
 //   update_memory  { squadId, memory }               → memória/preferências do squad
 //   memory_add     { squadId, content, kind? }       → item de memória manual (já ativo)
@@ -15,6 +17,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkForm, clampCap, screenInput, maskPii, maskSecrets, isDuplicateMemory, MEMORY_KINDS, MEMORY_MAX_CHARS, type MemoryKind } from "../_shared/squadCore.ts";
 import { getTemplate, listTemplates } from "../_shared/squadTemplates.ts";
+import { canDoTeam, editorMissionCap, editorOwnsMission, memberQuota, resolveTeamRole, teamAccessAllowed, teamDisplayName } from "../_shared/squadTeamAccess.ts";
+import { monthStartIso } from "../_shared/squadChatCore.ts";
 import { HttpError, answerQuestion, createMission, decideMission, emit, loadOwnedMission, runNext } from "../_shared/squadRunner.ts";
 
 const corsHeaders = {
@@ -42,8 +46,11 @@ Deno.serve(async (req) => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
     const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
-    const { data: { user } } = await userClient.auth.getUser();
-    if (!user) return json({ error: "Não autenticado" }, 401);
+    const { data: { user: authUser } } = await userClient.auth.getUser();
+    if (!authUser) return json({ error: "Não autenticado" }, 401);
+    // `authUser` é quem fez o pedido. `user` é o DONO do squad (chaves, custo, dono das linhas): igual a `authUser` para o dono e
+    // trocado pelo dono quando um colega EDITOR faz uma ação permitida (ver authorizeSquad). Ações só do dono seguem com `user` = quem pediu.
+    let user = authUser;
 
     const admin = createClient(supabaseUrl, serviceKey);
     const body = await req.json().catch(() => ({}));
@@ -55,6 +62,56 @@ Deno.serve(async (req) => {
       const template = getTemplate(squad.template_slug);
       if (!template) throw new HttpError(400, "Template do squad não existe mais");
       return { squad, template };
+    };
+
+    /** Squad + papel de quem pede. O editor só passa nas ações da lista de permissão e vira "o dono" para as chaves e o custo. */
+    const authorizeSquad = async (squadId: string, teamAction: string) => {
+      if (!/^[0-9a-f-]{36}$/i.test(squadId)) throw new HttpError(404, "Squad não encontrado");
+      const { data: squad } = await admin.from("squads").select("*").eq("id", squadId).maybeSingle();
+      if (!squad) throw new HttpError(404, "Squad não encontrado");
+      const template = getTemplate(squad.template_slug);
+      let role: "owner" | "editor" = "owner";
+      let member: { monthly_cap_usd: number | string } | null = null;
+      if (squad.owner_id !== authUser.id) {
+        const { data: ms } = await admin.from("squad_members").select("user_id, role, monthly_cap_usd").eq("squad_id", squad.id).eq("user_id", authUser.id);
+        const r = resolveTeamRole(authUser.id, squad.owner_id, (ms || []) as { user_id: string; role: string }[]);
+        if (r === "none" || !teamAccessAllowed(squad.sensitivity, squad.team_health_ack_at)) throw new HttpError(404, "Squad não encontrado");
+        if (!canDoTeam(r, teamAction)) throw new HttpError(403, "Você não tem permissão para isso neste squad.", "forbidden");
+        role = "editor";
+        member = (ms || [])[0] as { monthly_cap_usd: number | string };
+        user = { ...authUser, id: squad.owner_id };
+      }
+      if (!template) throw new HttpError(400, "Template do squad não existe mais");
+      return { squad, template, role, member };
+    };
+    /** Missão + papel. O editor só conduz as missões que ele abriu (o custo delas é da cota dele). */
+    const authorizeMission = async (missionId: string, teamAction: string) => {
+      if (!/^[0-9a-f-]{36}$/i.test(missionId)) throw new HttpError(404, "Missão não encontrada");
+      const { data: mission } = await admin.from("squad_missions").select("*").eq("id", missionId).maybeSingle();
+      if (!mission) throw new HttpError(404, "Missão não encontrada");
+      const ctx = await authorizeSquad(mission.squad_id, teamAction);
+      if (ctx.role === "editor" && !editorOwnsMission(mission.actor_id, authUser.id)) throw new HttpError(403, "Você só conduz as missões que você abriu.", "forbidden");
+      return { mission, ...ctx };
+    };
+    const memberSpend = async (squadId: string): Promise<number> => {
+      const { data, error } = await admin.rpc("squad_member_month_spend", { p_squad: squadId, p_user: authUser.id, p_since: monthStartIso() });
+      if (error) throw error;
+      return Number(data || 0);
+    };
+    const actorName = async (): Promise<string> => {
+      const { data: prof } = await admin.from("profiles").select("display_name").eq("user_id", authUser.id).maybeSingle();
+      const md = (authUser.user_metadata || {}) as Record<string, unknown>;
+      return teamDisplayName(prof?.display_name, md.full_name, md.name);
+    };
+    /** Editor sem cota: a missão dele pausa (o dono pode continuar aumentando o teto) e a chamada é recusada. */
+    const guardEditorQuota = async (mission: any, member: { monthly_cap_usd: number | string } | null) => {
+      if (!member) return;
+      if (memberQuota(await memberSpend(mission.squad_id), Number(member.monthly_cap_usd)).state !== "exceeded") return;
+      if (mission.status === "running") {
+        await admin.from("squad_missions").update({ status: "paused" }).eq("id", mission.id).eq("status", "running");
+        await emit(admin, mission, { type: "budget_paused", text: "A cota mensal do colega acabou. Missão pausada: o dono pode continuar aumentando o teto da missão." });
+      }
+      throw new HttpError(402, "Sua cota mensal neste squad acabou. A missão ficou pausada; peça ao dono para continuar.", "member_cap_reached");
     };
 
     if (action === "list_templates") {
@@ -88,7 +145,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === "start_mission") {
-      const { squad, template } = await loadOwnedSquad(String(body?.squadId || ""));
+      const { squad, template, role, member } = await authorizeSquad(String(body?.squadId || ""), "mission_start");
+      const isEditor = role === "editor";
+      let editorRemaining = 0;
+      if (isEditor) {
+        const q = memberQuota(await memberSpend(squad.id), Number(member!.monthly_cap_usd));
+        if (q.state === "exceeded") throw new HttpError(402, "Sua cota mensal neste squad acabou. Peça ao dono para aumentar.", "member_cap_reached");
+        editorRemaining = q.remainingUsd;
+      }
       const form = checkForm(template.formFields, (body?.formData && typeof body.formData === "object" ? body.formData : {}) as Record<string, unknown>);
       if (!form.ok) throw new HttpError(400, `Preencha: ${form.missing.join(", ")}`);
 
@@ -113,23 +177,35 @@ Deno.serve(async (req) => {
         if (!template.formFields.find((f) => f.key === k)?.isBriefing) { piiFindings.push(...m.pii); secretFindings.push(...m.secrets); }
       }
 
-      const cap = clampCap(body?.costCapUsd ?? squad.default_cost_cap_usd, template);
+      let cap = clampCap(body?.costCapUsd ?? squad.default_cost_cap_usd, template);
+      // O teto da missão do editor nunca passa do que sobra da cota dele: é o que faz a missão pausar sozinha quando a cota acaba.
+      if (isEditor) {
+        cap = editorMissionCap(cap, editorRemaining);
+        if (!cap) throw new HttpError(402, "Sua cota mensal restante é menor que o mínimo para abrir uma missão (US$ 0,05).", "member_cap_reached");
+      }
       const mission = await createMission(admin, { squad, template, userId: user.id, briefing: maskedBrief.text, formData, capUsd: cap, trigger: "manual" });
+      if (isEditor) await admin.from("squad_missions").update({ actor_id: authUser.id }).eq("id", mission.id);
       if (piiFindings.length) {
         await emit(admin, mission, { type: "pii_masked", text: "Dados pessoais foram mascarados antes do envio ao modelo.", payload: { findings: piiFindings } });
       }
       if (secretFindings.length) {
         await emit(admin, mission, { type: "secrets_masked", text: "Chaves, tokens ou senhas foram mascarados antes do envio ao modelo.", payload: { findings: secretFindings } });
       }
-      return json({ mission, piiFindings, secretFindings });
+      // O editor recebe só o necessário para acompanhar (sem custo, tokens nem formulário bruto).
+      const outMission = isEditor ? { id: mission.id, squad_id: mission.squad_id, briefing: mission.briefing, status: mission.status, created_at: mission.created_at } : mission;
+      return json({ mission: outMission, piiFindings, secretFindings });
     }
 
     if (action === "run_next") {
-      return json(await runNext(admin, String(body?.missionId || ""), user.id, Date.now() + FUNCTION_DEADLINE_MS));
+      const { mission, member } = await authorizeMission(String(body?.missionId || ""), "mission_run");
+      await guardEditorQuota(mission, member);
+      return json(await runNext(admin, mission.id, user.id, Date.now() + FUNCTION_DEADLINE_MS));
     }
 
     if (action === "run_all") {
-      const missionId = String(body?.missionId || "");
+      const auth = await authorizeMission(String(body?.missionId || ""), "mission_run");
+      await guardEditorQuota(auth.mission, auth.member);
+      const missionId = auth.mission.id;
       const started = Date.now();
       const deadlineAt = started + FUNCTION_DEADLINE_MS;
       let last = await runNext(admin, missionId, user.id, deadlineAt);
@@ -157,11 +233,16 @@ Deno.serve(async (req) => {
     if (action === "decide") {
       const decision = body?.decision === "approve" ? "approve" : body?.decision === "changes" ? "changes" : null;
       if (!decision) throw new HttpError(400, "Decisão inválida");
-      return json(await decideMission(admin, String(body?.missionId || ""), user.id, decision, String(body?.comment || "")));
+      const { mission, role } = await authorizeMission(String(body?.missionId || ""), "mission_decide");
+      return json(await decideMission(admin, mission.id, user.id, decision, String(body?.comment || ""), role === "editor" ? await actorName() : undefined));
     }
 
     if (action === "answer_question") {
-      return json(await answerQuestion(admin, String(body?.questionId || ""), user.id, String(body?.answer || "")));
+      const questionId = String(body?.questionId || "");
+      const { data: q } = /^[0-9a-f-]{36}$/i.test(questionId) ? await admin.from("squad_questions").select("mission_id").eq("id", questionId).maybeSingle() : { data: null };
+      if (!q) throw new HttpError(404, "Pergunta não encontrada");
+      const { role } = await authorizeMission(q.mission_id, "mission_answer");
+      return json(await answerQuestion(admin, questionId, user.id, String(body?.answer || ""), role === "editor" ? await actorName() : undefined));
     }
 
     if (action === "update_memory") {
