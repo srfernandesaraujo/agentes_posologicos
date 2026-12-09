@@ -9,13 +9,14 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search, Sparkles, RefreshCw, X, AlertTriangle, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
+import { SKILL_TOOLS } from "../../../supabase/functions/_shared/skillTools";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
 const db = supabase as any;
 
 interface Skill {
   id: string; slug: string; name: string; description: string; instructions_md: string;
-  agent_slugs: string[] | null; category: string | null;
+  agent_slugs: string[] | null; tools?: string[] | null; category: string | null;
   status: "draft" | "approved" | "archived"; source: "manual" | "generated";
   usage_count: number; updated_at: string; version?: number; generation_meta?: any; ab_result?: any;
 }
@@ -38,6 +39,7 @@ export function SkillsLibraryPanel() {
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState("");
+  const [toolsText, setToolsText] = useState("");
   const [abPrompt, setAbPrompt] = useState("");
   const [abBusy, setAbBusy] = useState(false);
   const [abResult, setAbResult] = useState<any>(null);
@@ -118,13 +120,13 @@ export function SkillsLibraryPanel() {
   const openNew = () => {
     setEditing({ id: "", slug: "", name: "", description: "", instructions_md: "", agent_slugs: null, category: null,
       status: "draft", source: "manual", usage_count: 0, updated_at: "" });
-    setFiles([]); setScope("");
+    setFiles([]); setScope(""); setToolsText("");
   };
 
   const openEdit = async (s: Skill) => {
     const { data } = await db.from("library_skill_files").select("*").eq("skill_id", s.id).order("sort_order");
     setFiles((data || []) as SkillFile[]);
-    setScope((s.agent_slugs || []).join(", "));
+    setScope((s.agent_slugs || []).join(", ")); setToolsText((s.tools || []).join(", "));
     setAbResult(s.ab_result || null); setAbPrompt(s.ab_result?.prompt || "");
     setEditing(s);
   };
@@ -145,6 +147,7 @@ export function SkillsLibraryPanel() {
         instructions_md: editing.instructions_md,
         category: editing.category || null,
         agent_slugs: scope.trim() ? scope.split(",").map((x) => x.trim()).filter(Boolean) : null,
+        tools: toolsText.trim() ? toolsText.split(",").map((x) => x.trim()).filter(Boolean) : null,
         status: newStatus,
       };
       if (newStatus === "approved" && editing.status !== "approved") {
@@ -178,7 +181,7 @@ export function SkillsLibraryPanel() {
   const duplicate = async (s: Skill) => {
     const { data } = await db.from("library_skill_files").select("*").eq("skill_id", s.id).order("sort_order");
     setFiles(((data || []) as SkillFile[]).map(({ path, content, sort_order }) => ({ path, content, sort_order })));
-    setScope((s.agent_slugs || []).join(", "));
+    setScope((s.agent_slugs || []).join(", ")); setToolsText((s.tools || []).join(", "));
     setEditing({ ...s, id: "", slug: `${s.slug}-copia`, name: `${s.name} (cópia)`, status: "draft", source: "manual", usage_count: 0 });
   };
 
@@ -327,6 +330,16 @@ export function SkillsLibraryPanel() {
                 value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
               <Input placeholder="Agentes (slugs separados por vírgula). Vazio = todos os agentes" value={scope}
                 onChange={(e) => setScope(e.target.value)} />
+              <div className="space-y-1">
+                <Input placeholder="Ferramentas determinísticas (opcional, separadas por vírgula)" value={toolsText}
+                  onChange={(e) => setToolsText(e.target.value)} />
+                <p className="text-[11px] text-white/40">
+                  Disponíveis: {Object.values(SKILL_TOOLS).map((t) => t.name).join(", ")}. O cálculo roda em código; o modelo só extrai os dados do pedido.
+                  {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !SKILL_TOOLS[x]).length > 0 && (
+                    <span className="text-amber-400"> Ferramenta desconhecida: {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !SKILL_TOOLS[x]).join(", ")}</span>
+                  )}
+                </p>
+              </div>
               <Textarea rows={12} className="font-mono text-xs" placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"
                 value={editing.instructions_md} onChange={(e) => setEditing({ ...editing, instructions_md: e.target.value })} />
 

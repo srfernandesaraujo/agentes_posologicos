@@ -10,6 +10,7 @@ let sql = `-- Biblioteca inicial de skills (escritas à mão, fonte: supabase/sk
 -- Entram como RASCUNHO: só passam a valer depois de aprovadas no admin. Idempotente por slug.
 `;
 const slugs = [];
+const batch2 = [];
 for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   const raw = readFileSync(`${dir}/${f}`, "utf8").replace(/\r\n/g, "\n");
   const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -19,6 +20,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   if (meta.slug !== f.replace(/\.md$/, "")) throw new Error(`${f}: slug diferente do arquivo`);
   if (meta.description.length > 400) throw new Error(`${f}: descrição longa`);
   const body = m[2].trim();
+  if (meta.batch === "2") { batch2.push({ meta, body }); continue; } // vai para a migração de ferramentas (abaixo)
   slugs.push(meta.slug);
   sql += `
 INSERT INTO public.library_skills (slug, name, description, instructions_md, category, status, source)
@@ -57,3 +59,34 @@ ON CONFLICT (skill_id, path) DO UPDATE SET content = EXCLUDED.content, sort_orde
 }
 writeFileSync(filesOut, fsql);
 console.log(`${nfiles} arquivos -> ${filesOut}`);
+
+// ---- Lote 2: skills com ferramentas determinísticas (coluna `tools`) -> migração própria ----
+const toolsOut = "supabase/migrations/20261211100000_skills_tools.sql";
+let tsql = `-- Camada determinística: skills declaram ferramentas (código) que o roteador executa antes da resposta.
+-- Fonte das skills deste lote: supabase/skills-seed/*.md com "batch: 2". Idempotente.
+ALTER TABLE public.library_skills ADD COLUMN IF NOT EXISTS tools TEXT[] NULL;
+`;
+const arr = (list) => `ARRAY[${list.map((t) => q(t)).join(", ")}]::text[]`;
+let nb2files = 0;
+for (const { meta, body } of batch2) {
+  const tools = (meta.tools || "").split(",").map((x) => x.trim()).filter(Boolean);
+  tsql += `
+INSERT INTO public.library_skills (slug, name, description, instructions_md, category, status, source, tools)
+VALUES (${q(meta.slug)}, ${q(meta.name)}, ${q(meta.description)}, ${q(body)}, ${q(meta.category)}, 'draft', 'manual', ${tools.length ? arr(tools) : "NULL"})
+ON CONFLICT (slug) DO NOTHING;
+`;
+  const d = `${dir}/${meta.slug}`;
+  if (!existsSync(d)) continue;
+  walk(d).filter((x) => x.endsWith(".md")).sort().forEach((rel, i) => {
+    const content = readFileSync(`${d}/${rel}`, "utf8").replace(/\r\n/g, "\n").trim();
+    if (!/^<!--\s*quando:/i.test(content)) throw new Error(`${meta.slug}/${rel}: falta <!-- quando: ... -->`);
+    tsql += `
+INSERT INTO public.library_skill_files (skill_id, path, content, sort_order)
+SELECT id, ${q(rel)}, ${q(content)}, ${i} FROM public.library_skills WHERE slug = ${q(meta.slug)}
+ON CONFLICT (skill_id, path) DO UPDATE SET content = EXCLUDED.content, sort_order = EXCLUDED.sort_order;
+`;
+    nb2files++;
+  });
+}
+writeFileSync(toolsOut, tsql);
+console.log(`${batch2.length} skills com ferramentas + ${nb2files} arquivos -> ${toolsOut}`);

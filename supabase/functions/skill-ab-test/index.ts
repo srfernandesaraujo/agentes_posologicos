@@ -2,6 +2,8 @@
 // sorteada) compara. Só admin. O resultado fica salvo em library_skills.ab_result.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "../_shared/llmProvider.ts";
+import { runSkillTools } from "../_shared/skillRouter.ts";
+import { SKILL_TOOLS } from "../_shared/skillTools.ts";
 import { parseJsonLoose } from "../_shared/skillGenCore.ts";
 
 const corsHeaders = {
@@ -28,7 +30,7 @@ Deno.serve(async (req) => {
     if (!skillId || !String(prompt || "").trim()) return json({ error: "skillId e prompt são obrigatórios" }, 400);
 
     const [{ data: skill }, { data: files }] = await Promise.all([
-      admin.from("library_skills").select("id, name, instructions_md").eq("id", skillId).single(),
+      admin.from("library_skills").select("*").eq("id", skillId).single(),
       admin.from("library_skill_files").select("path, content").eq("skill_id", skillId).order("sort_order"),
     ]);
     if (!skill) return json({ error: "Skill não encontrada" }, 404);
@@ -38,7 +40,12 @@ Deno.serve(async (req) => {
 
     let body = (skill as any).instructions_md as string;
     for (const f of (files || []) as any[]) body += `\n\n### Arquivo: ${f.path}\n${f.content}`;
-    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.`;
+    // Mesma camada determinística do chat: se a skill declara ferramentas, o cálculo roda em código.
+    const toolNames = (((skill as any).tools || []) as string[]).filter((n) => SKILL_TOOLS[n]);
+    const toolsBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, String(prompt), "") : "";
+    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.${toolsBlock ? `
+
+${toolsBlock}` : ""}`;
 
     const ask = (system: string) => callWithFallback(admin, keys, {
       systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 6000, timeoutMs: 55000,

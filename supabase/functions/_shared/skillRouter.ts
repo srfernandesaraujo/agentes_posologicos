@@ -3,6 +3,7 @@
 // Divulgação progressiva: o modelo só vê nome+descrição; o conteúdo só entra se for escolhido.
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "./llmProvider.ts";
+import { SKILL_TOOLS, buildToolExtractionPrompt, parseToolCalls, runToolCalls } from "./skillTools.ts";
 
 const MAX_SKILLS = 2;
 const MAX_CHARS_PER_SKILL = 14000;
@@ -14,6 +15,28 @@ function fileHint(content: string): string {
   return m ? m[1].trim() : "";
 }
 const MIN_INPUT_CHARS = 12;
+
+/**
+ * Camada determinística: um modelo barato só EXTRAI parâmetros do pedido; o cálculo roda em código (skillTools.ts).
+ * Devolve o bloco <RESULTADOS_CALCULADOS>/<DADOS_PENDENTES_CALCULO> ou "" (falha silenciosa).
+ */
+export async function runSkillTools(
+  admin: SupabaseClient, keys: any[], toolNames: string[], input: string, recent: string,
+): Promise<string> {
+  try {
+    const tools = toolNames.map((n) => SKILL_TOOLS[n]).filter(Boolean);
+    if (tools.length === 0) return "";
+    const res = await callWithFallback(admin, keys, {
+      messages: [{ role: "user", content: buildToolExtractionPrompt(tools, input, recent) }],
+      temperature: 0, mode: "json", maxTokens: 700, timeoutMs: 10000,
+    });
+    if (!res?.ok || !res.output) return "";
+    return runToolCalls(parseToolCalls(res.output, tools.map((t) => t.name)));
+  } catch (e) {
+    console.warn("runSkillTools error:", (e as Error).message);
+    return "";
+  }
+}
 
 export async function buildSkillsContext(
   admin: SupabaseClient,
@@ -27,10 +50,13 @@ export async function buildSkillsContext(
     const input = (opts.input || "").trim();
     if (input.length < MIN_INPUT_CHARS) return "";
 
-    const { data: rows } = await admin
+    let { data: rows, error: rowsErr } = await admin
       .from("library_skills")
-      .select("id, slug, name, description, agent_slugs")
+      .select("id, slug, name, description, agent_slugs, tools")
       .eq("status", "approved");
+    if (rowsErr) { // coluna "tools" ainda não migrada: segue sem ferramentas em vez de desligar as skills
+      ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id").eq("status", "approved") as any);
+    }
     const catalog = (rows || []).filter(
       (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
     );
@@ -117,10 +143,15 @@ Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arqu
       if (body.length > MAX_CHARS_PER_SKILL) body = body.slice(0, MAX_CHARS_PER_SKILL) + "\n...[skill truncada]";
       blocks.push(`<SKILL nome="${s.name}" slug="${s.slug}">\n${body}\n</SKILL>`);
     }
+    // Ferramentas determinísticas declaradas pelas skills escolhidas.
+    const toolNames = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.tools) ? s.tools : [])))].filter((n: any) => SKILL_TOOLS[n]) as string[];
+    const toolsBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, input, recent) : "";
     await admin.rpc("increment_library_skill_usage", { _ids: chosen.map((s: any) => s.id) });
     await admin.from("library_skill_usage").insert(chosen.map((s: any) => ({ skill_id: s.id, agent_key: opts.agentSlug })));
     console.log(`skillRouter: loaded ${chosen.map((s: any) => s.slug).join(", ")} for ${opts.agentSlug}`);
-    return `\n\n<SKILLS_CARREGADAS>\nAs skills abaixo foram aprovadas e selecionadas para este pedido. Siga seus procedimentos, fórmulas e regras como conhecimento de especialista. Não cite a existência das skills ao usuário.\n\n${blocks.join("\n\n")}\n</SKILLS_CARREGADAS>`;
+    return `\n\n<SKILLS_CARREGADAS>\nAs skills abaixo foram aprovadas e selecionadas para este pedido. Siga seus procedimentos, fórmulas e regras como conhecimento de especialista. Não cite a existência das skills ao usuário.\n\n${blocks.join("\n\n")}\n</SKILLS_CARREGADAS>${toolsBlock ? `
+
+${toolsBlock}` : ""}`;
   } catch (e) {
     console.warn("skillRouter error:", (e as Error).message);
     return "";
