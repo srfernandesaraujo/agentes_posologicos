@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MISSION_STATUS } from "@/components/squads/MissionPanel";
 import { OfficeSection } from "@/components/squads/office/OfficeSection";
+import { TeamChatPanel } from "@/components/squads/TeamChatPanel";
+import { TeamMemoryPanel } from "@/components/squads/TeamMemoryPanel";
 import { sanitizeMarkdownTables } from "@/lib/markdownTables";
 import { TEAM_ROLE_LABEL, useLeaveSquad, useSharedMission, useSharedSquad } from "@/hooks/useSquadTeam";
 import type { MissionStatus } from "@/hooks/useSquads";
@@ -76,6 +78,7 @@ export default function SquadShared() {
       <Tabs defaultValue="missoes">
         <TabsList className="bg-white/5">
           <TabsTrigger value="missoes">Missões</TabsTrigger>
+          {role === "editor" && <TabsTrigger value="conversa">Conversa</TabsTrigger>}
           <TabsTrigger value="memoria">Memória</TabsTrigger>
           <TabsTrigger value="equipe">Equipe</TabsTrigger>
         </TabsList>
@@ -147,8 +150,10 @@ export default function SquadShared() {
           )}
         </TabsContent>
 
+        {role === "editor" && <TabsContent value="conversa" className="mt-6"><TeamChatPanel squadId={squad.id} agents={agents} /></TabsContent>}
+
         <TabsContent value="memoria" className="mt-6 max-w-2xl">
-          {memories.length === 0 ? <p className="text-sm text-white/50">O squad ainda não guardou nada na memória.</p> : (
+          {role === "editor" ? <TeamMemoryPanel squadId={squad.id} /> : memories.length === 0 ? <p className="text-sm text-white/50">O squad ainda não guardou nada na memória.</p> : (
             <ul className="space-y-2">
               {memories.map((m) => (
                 <li key={m.id} className="flex items-start gap-3 rounded-lg border border-white/10 bg-white/5 p-3 text-sm">

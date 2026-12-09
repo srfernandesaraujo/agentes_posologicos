@@ -103,12 +103,12 @@ function Bubble({ m, agent, onMemory, onAdjust, children }: { m: ChatMessage; ag
   const action = "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-white/40 hover:bg-white/10 hover:text-white/80";
   if (m.author === "user") {
     const masked = (m.meta?.masked_pii?.length || m.meta?.masked_secrets?.length) as number | undefined;
-    const guestName = (m.meta?.meeting?.author_name as string | undefined) || null;
+    const guestName = (m.meta?.meeting?.author_name as string | undefined) || (m.meta?.team_author?.name as string | undefined) || null;
     return (
       <div className="flex justify-end">
         <div className="max-w-[88%] space-y-1">
           {m.meta?.cited && <div className="flex justify-end"><span className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/60"><FileText className="h-3 w-3" /> {m.meta.cited.title} · v{m.meta.cited.version}</span></div>}
-          {guestName && <div className="text-right text-xs text-white/50">{guestName} · convidado</div>}
+          {guestName && <div className="text-right text-xs text-white/50">{guestName} · {m.meta?.team_author ? "colega" : "convidado"}</div>}
           <div className={`whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm ${guestName ? "bg-sky-700/70 text-white" : v2 ? "bg-[hsl(var(--dom-equipes))] font-medium text-[#0b0820]" : "bg-teal-600 text-white"}`}>{m.content}</div>
           {masked ? <div className="text-right text-[11px] text-amber-300/80">Dados pessoais ou segredos foram mascarados antes do envio ao modelo.</div> : null}
           <div className="flex justify-end"><button type="button" className={action} onClick={() => onMemory(m.content)}><BookMarked className="h-3 w-3" /> Guardar na memória</button></div>

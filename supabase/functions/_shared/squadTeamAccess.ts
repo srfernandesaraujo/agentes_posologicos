@@ -17,8 +17,8 @@ export const TEAM_NAME_MAX = 40;
 
 /** Ações permitidas por papel. Fora da lista é recusado. `accept_invite` e `invite_info` não passam por aqui (quem pede ainda não é membro). */
 const ALLOWED: Record<TeamRole, ReadonlySet<string>> = {
-  owner: new Set(["view", "mission", "create_invite", "revoke_invite", "list_members", "remove_member", "set_member_cap", "set_member_role", "ack_health"]),
-  editor: new Set(["view", "mission", "leave"]),
+  owner: new Set(["view", "mission", "memory_list", "create_invite", "revoke_invite", "list_members", "remove_member", "set_member_cap", "set_member_role", "ack_health"]),
+  editor: new Set(["view", "mission", "leave", "chat_send", "chat_history", "memory_list", "memory_add", "memory_update"]),
   viewer: new Set(["view", "mission", "leave"]),
   none: new Set(),
 };
@@ -94,4 +94,29 @@ export function teamDisplayName(...candidates: unknown[]): string {
     if (t.length >= 2) return t;
   }
   return "Colega";
+}
+
+/** Campos de uma mensagem do chat que o editor pode ver: sem custo, tokens, modelo nem provedor. */
+export function editorSafeChatMessage<T extends Record<string, any>>(m: T) {
+  const meta = (m.meta || {}) as Record<string, any>;
+  const keep: Record<string, unknown> = {};
+  for (const k of ["router", "cited", "memory", "cap", "truncated", "error", "masked_pii", "masked_secrets", "team_author", "meeting"]) {
+    if (meta[k] !== undefined) keep[k] = meta[k];
+  }
+  return { id: m.id, thread: m.thread, author: m.author, agent_id: m.agent_id ?? null, content: m.content, created_at: m.created_at, meta: keep };
+}
+
+/** O editor só usa o canal #time: as conversas diretas do dono com os agentes continuam privadas. */
+export function editorThreadAllowed(thread: unknown): boolean {
+  return thread === undefined || thread === null || thread === "" || thread === "team";
+}
+
+export type MemberQuota = { spentUsd: number; capUsd: number; remainingUsd: number; state: "ok" | "warn" | "exceeded" };
+
+/** Cota mensal do editor: aviso aos 80%, bloqueio ao atingir 100%. Cota 0 bloqueia sempre. */
+export function memberQuota(spentUsd: number, capUsd: number): MemberQuota {
+  const spent = Number.isFinite(spentUsd) && spentUsd > 0 ? spentUsd : 0;
+  const cap = Number.isFinite(capUsd) && capUsd > 0 ? capUsd : 0;
+  const state = spent >= cap ? "exceeded" : spent >= cap * 0.8 ? "warn" : "ok";
+  return { spentUsd: Math.round(spent * 1e6) / 1e6, capUsd: cap, remainingUsd: Math.max(0, Math.round((cap - spent) * 1e6) / 1e6), state };
 }

@@ -1,5 +1,7 @@
-// Conversa com o Time (Fase A). Ações (POST JSON, sempre autenticado como o dono do squad):
+// Conversa com o Time (Fase A). Ações (POST JSON, sempre autenticado como o dono do squad; Fase D: o colega EDITOR pode usar
+// `send` e `history`, só no canal #time, com custo no teto do dono e na cota dele):
 //   send     { squadId, thread, text }  → grava a mensagem do dono, roteia (no #time), pede a resposta dos agentes e grava tudo
+//   history  { squadId }                → (editor) as últimas mensagens do #time, sem custo, e a cota do editor
 //   usage    { squadId }                → gasto do mês, teto e estado da conversa
 //   set_cap  { squadId, capUsd }        → teto mensal da conversa deste squad
 //   clear    { squadId, thread? }       → apaga a conversa (uma conversa ou todas)
@@ -12,6 +14,7 @@ import { getTemplate } from "../_shared/squadTemplates.ts";
 import { getOrderedKeysForUser, callWithFallback, callStreamingWithFallback, estimateCost, logAiUsage } from "../_shared/llmProvider.ts";
 import { HttpError } from "../_shared/squadRunner.ts";
 import { emitChatEvent, loadMissionContext, runMeetingNext, type AgentRow } from "../_shared/squadChatRunner.ts";
+import { canDoTeam, editorSafeChatMessage, editorThreadAllowed, memberQuota, resolveTeamRole, teamAccessAllowed, teamDisplayName } from "../_shared/squadTeamAccess.ts";
 import {
   CHAT_MAX_OUTPUT_TOKENS, CHAT_RATE_LIMIT_PER_MIN, CHAT_HISTORY_LIMIT, TEAM_THREAD,
   CHAT_MEMORY_MAX_PENDING, CHAT_CITED_CHARS, MEETING_CAP_USD, MEETING_MAX_PARTICIPANTS, pickMeetingParticipants,
@@ -42,20 +45,53 @@ Deno.serve(async (req) => {
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
-    const { data: { user } } = await userClient.auth.getUser();
-    if (!user) return json({ error: "Não autenticado" }, 401);
+    const { data: { user: authUser } } = await userClient.auth.getUser();
+    if (!authUser) return json({ error: "Não autenticado" }, 401);
+    // `authUser` é quem fez o pedido. `user` é o DONO do squad (chaves de API, custo, dono das linhas): igual a `authUser` para o dono
+    // e trocado pelo dono quando um colega editor faz uma ação permitida (ver loadOwnedSquad).
+    let user = authUser;
 
     const admin = createClient(supabaseUrl, serviceKey);
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || "");
 
-    const loadOwnedSquad = async (squadId: string) => {
+    /** Carrega o squad e o papel de quem pede. Só o dono passa sem `teamAction`; o editor só nas ações da lista de permissão. */
+    const loadOwnedSquad = async (squadId: string, teamAction?: string) => {
+      if (!/^[0-9a-f-]{36}$/i.test(squadId)) throw new HttpError(404, "Squad não encontrado");
       const { data: squad } = await admin.from("squads").select("*").eq("id", squadId).maybeSingle();
-      if (!squad || squad.owner_id !== user.id) throw new HttpError(404, "Squad não encontrado");
+      if (!squad) throw new HttpError(404, "Squad não encontrado");
       const template = getTemplate(squad.template_slug);
+      let role: "owner" | "editor" = "owner";
+      let member: { monthly_cap_usd: number | string } | null = null;
+      if (squad.owner_id !== authUser.id) {
+        const { data: ms } = await admin.from("squad_members").select("user_id, role, monthly_cap_usd").eq("squad_id", squad.id).eq("user_id", authUser.id);
+        const r = resolveTeamRole(authUser.id, squad.owner_id, (ms || []) as { user_id: string; role: string }[]);
+        if (r === "none" || !teamAccessAllowed(squad.sensitivity, squad.team_health_ack_at)) throw new HttpError(404, "Squad não encontrado");
+        if (!teamAction || !canDoTeam(r, teamAction)) throw new HttpError(403, "Você não tem permissão para isso neste squad.", "forbidden");
+        role = "editor";
+        member = (ms || [])[0] as { monthly_cap_usd: number | string };
+        user = { ...authUser, id: squad.owner_id };
+      }
       if (!template) throw new HttpError(400, "Template do squad não existe mais");
-      return { squad, template };
+      return { squad, template, role, member };
     };
+    const memberSpend = async (squadId: string): Promise<number> => {
+      const { data, error } = await admin.rpc("squad_member_month_spend", { p_squad: squadId, p_user: authUser.id, p_since: monthStartIso() });
+      if (error) throw error;
+      return Number(data || 0);
+    };
+    const displayNameOf = async (): Promise<string> => {
+      const { data: prof } = await admin.from("profiles").select("display_name").eq("user_id", authUser.id).maybeSingle();
+      const md = (authUser.user_metadata || {}) as Record<string, unknown>;
+      return teamDisplayName(prof?.display_name, md.full_name, md.name);
+    };
+
+    if (action === "history") {
+      const { squad, member } = await loadOwnedSquad(String(body?.squadId || ""), "chat_history");
+      const { data: rows } = await admin.from("squad_chat_messages").select("*").eq("squad_id", squad.id).eq("thread", TEAM_THREAD).order("created_at", { ascending: false }).limit(100);
+      const visible = (rows || []).reverse().filter((m: any) => !m.meta?.meeting?.hidden);
+      return json({ messages: visible.map(editorSafeChatMessage), quota: member ? memberQuota(await memberSpend(squad.id), Number(member.monthly_cap_usd)) : null });
+    }
 
     const monthSpend = async (squadId: string): Promise<number> => {
       const { data, error } = await admin.rpc("squad_chat_month_spend", { p_squad: squadId, p_since: monthStartIso() });
@@ -88,13 +124,17 @@ Deno.serve(async (req) => {
 
     // `emit` só existe no envio em stream (SSE): cada mensagem gravada e cada trecho de resposta saem na hora para a tela.
     const handleSend = async (emit?: (ev: Record<string, unknown>) => void) => {
-      const { squad, template } = await loadOwnedSquad(String(body?.squadId || ""));
+      const { squad, template, role, member } = await loadOwnedSquad(String(body?.squadId || ""), "chat_send");
+      const isEditor = role === "editor";
+      // O editor só usa o #time; as conversas diretas do dono com os agentes continuam privadas.
+      if (isEditor && !editorThreadAllowed(body?.thread)) throw new HttpError(403, "Colegas conversam só no canal #time.", "forbidden");
+      const speakerName = isEditor ? await displayNameOf() : "";
       const text = cleanChatText(body?.text);
       if (!text) throw new HttpError(400, "Escreva uma mensagem");
 
       const { data: agentRows } = await admin.from("squad_agents").select("id, slug, name, role, room, system_prompt, sort_order").eq("squad_id", squad.id).order("sort_order");
       const agents = (agentRows || []) as AgentRow[];
-      const thread = String(body?.thread || TEAM_THREAD);
+      const thread = isEditor ? TEAM_THREAD : String(body?.thread || TEAM_THREAD);
       if (thread !== TEAM_THREAD && !agents.some((a) => a.id === thread)) throw new HttpError(400, "Conversa inexistente");
 
       // Limite de ritmo: protege o custo contra envio em rajada.
@@ -109,14 +149,22 @@ Deno.serve(async (req) => {
         throw new HttpError(402, "O teto mensal da conversa deste squad foi atingido. Aumente o teto para continuar.", "chat_cap_reached");
       }
 
+      // Cota mensal do editor (sai do teto do dono; a cota limita quanto ESTE colega pode gastar).
+      const memberSpentBefore = isEditor ? await memberSpend(squad.id) : 0;
+      const memberCap = isEditor ? Number(member!.monthly_cap_usd) : 0;
+      if (isEditor && memberQuota(memberSpentBefore, memberCap).state === "exceeded") {
+        throw new HttpError(402, "Sua cota mensal neste squad acabou. Peça ao dono para aumentar.", "member_cap_reached");
+      }
+
       const keys = await getOrderedKeysForUser(admin, user.id);
-      if (!keys.length) throw new HttpError(400, "Nenhuma chave de API configurada. Adicione uma em Configurações para conversar com o time.");
+      if (!keys.length) throw new HttpError(400, isEditor ? "O dono do squad ainda não configurou uma chave de API." : "Nenhuma chave de API configurada. Adicione uma em Configurações para conversar com o time.");
 
       // Mesmos filtros das missões: dados pessoais conforme a sensibilidade do squad e, nos squads de código, segredos.
       const pii = screenInput(text, squad.sensitivity);
       const sec = template.maskSecrets ? maskSecrets(pii.text) : { text: pii.text, findings: [] as { type: string; count: number }[] };
       const clean = sec.text;
       const userMeta: Record<string, unknown> = {};
+      if (isEditor) userMeta.team_author = { name: speakerName };
       if (pii.findings.length) userMeta.masked_pii = pii.findings;
       if (sec.findings.length) userMeta.masked_secrets = sec.findings;
 
@@ -130,10 +178,10 @@ Deno.serve(async (req) => {
       }
 
       // Histórico da conversa (antes de gravar a mensagem nova) e contexto compartilhado.
-      const { data: histRows } = await admin.from("squad_chat_messages").select("author, agent_id, content")
+      const { data: histRows } = await admin.from("squad_chat_messages").select("author, agent_id, content, meta")
         .eq("squad_id", squad.id).eq("thread", thread).order("created_at", { ascending: false }).limit(CHAT_HISTORY_LIMIT);
       const nameById = new Map(agents.map((a) => [a.id, a.name]));
-      const history: ChatLine[] = (histRows || []).reverse().map((h: any) => ({ author: h.author, agentName: h.agent_id ? nameById.get(h.agent_id) : undefined, content: h.content }));
+      const history: ChatLine[] = (histRows || []).reverse().map((h: any) => ({ author: h.author, agentName: h.agent_id ? nameById.get(h.agent_id) : undefined, content: h.content, userName: h.meta?.team_author?.name }));
 
       const { data: memRows } = await admin.from("squad_memories").select("id, kind, content, pinned, status, created_at")
         .eq("squad_id", squad.id).eq("owner_id", user.id).eq("status", "active");
@@ -141,10 +189,12 @@ Deno.serve(async (req) => {
 
       const inserted: any[] = [];
       const insert = async (row: Record<string, unknown>) => {
-        const { data, error } = await admin.from("squad_chat_messages").insert({ squad_id: squad.id, owner_id: user.id, thread, ...row }).select().single();
+        const { data, error } = await admin.from("squad_chat_messages").insert({ squad_id: squad.id, owner_id: user.id, actor_id: authUser.id, thread, ...row }).select().single();
         if (error) throw error;
-        inserted.push(data);
-        emit?.({ type: "message", message: data });
+        // O editor nunca recebe custo, tokens, modelo nem provedor.
+        const out = isEditor ? editorSafeChatMessage(data) : data;
+        inserted.push(out);
+        emit?.({ type: "message", message: out });
         return data;
       };
       await insert({ author: "user", content: clean, meta: userMeta });
@@ -215,7 +265,7 @@ Deno.serve(async (req) => {
           const items = parseMemoryExtraction(res.output, existing).slice(0, room);
           if (!items.length) return { items: [], cost };
           const { data: rows, error } = await admin.from("squad_memories")
-            .insert(items.map((m) => ({ squad_id: squad.id, owner_id: user.id, kind: m.kind, content: m.content, source: "auto", status: "suggested" })))
+            .insert(items.map((m) => ({ squad_id: squad.id, owner_id: user.id, kind: m.kind, content: m.content, source: "auto", status: "suggested", ...(isEditor ? { created_by: authUser.id, created_by_name: speakerName } : {}) })))
             .select("id, kind, content");
           if (error) throw error;
           return { items: (rows || []) as { id: string; kind: string; content: string }[], cost };
@@ -234,7 +284,7 @@ Deno.serve(async (req) => {
           memoryContext, missionContext: missionContextFor(agentId), channel,
         });
         const callParams = {
-          systemPrompt: system, messages: [{ role: "user", content: buildTranscriptMessage(history, clean) }],
+          systemPrompt: system, messages: [{ role: "user", content: buildTranscriptMessage(history, clean, isEditor ? speakerName : undefined) }],
           temperature: 0.5, maxTokens: CHAT_MAX_OUTPUT_TOKENS, deadlineAt,
         };
         const res = emit
@@ -281,6 +331,8 @@ Deno.serve(async (req) => {
             : "A conversa deste mês passou de 80% do teto.",
         });
       }
+      // O editor vê só a cota dele; o teto do dono (e quanto já foi gasto no total) não é mostrado.
+      if (isEditor) return { messages: inserted, quota: memberQuota(memberSpentBefore + totalCost, memberCap) };
       return { messages: inserted, usage: usageOf(spentAfter, cap) };
     };
 

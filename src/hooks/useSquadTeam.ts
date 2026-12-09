@@ -122,3 +122,47 @@ export function useSquadTeamActions(squadId: string) {
 }
 
 export const inviteUrl = (token: string) => `${window.location.origin}/squads/convite/${token}`;
+
+// ---------- D3: o editor conversa no #time e cuida da memória ----------
+export interface TeamChatMessage {
+  id: string; thread: string; author: "user" | "agent" | "system"; agent_id: string | null; content: string; created_at: string;
+  meta: Record<string, any>;
+}
+export interface MemberQuotaInfo { spentUsd: number; capUsd: number; remainingUsd: number; state: "ok" | "warn" | "exceeded" }
+
+export function useTeamChat(squadId?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["squad-team-chat", squadId],
+    enabled: !!squadId && enabled,
+    // Sem Realtime (de propósito: não abrimos as tabelas): atualiza a cada 4 s enquanto a aba está aberta.
+    refetchInterval: 4000,
+    queryFn: () => invokeFunction<{ messages: TeamChatMessage[]; quota: MemberQuotaInfo | null }>("squad-chat", { action: "history", squadId }),
+  });
+}
+
+export function useTeamChatSend(squadId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (text: string) => invokeFunction<{ messages: TeamChatMessage[]; quota: MemberQuotaInfo }>("squad-chat", { action: "send", squadId, thread: "team", text }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["squad-team-chat", squadId] }),
+  });
+}
+
+export interface TeamMemory { id: string; kind: string; content: string; pinned: boolean; status: "active" | "suggested"; source: string; created_at: string; created_by_name: string | null }
+
+export function useTeamMemories(squadId?: string, enabled = true) {
+  return useQuery({
+    queryKey: ["squad-team-memories", squadId],
+    enabled: !!squadId && enabled,
+    queryFn: async () => (await call<{ memories: TeamMemory[] }>({ action: "memory_list", squadId })).memories,
+  });
+}
+
+export function useTeamMemoryActions(squadId: string) {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["squad-team-memories", squadId] });
+  return {
+    add: useMutation({ mutationFn: (v: { content: string; kind?: string }) => call({ action: "memory_add", squadId, ...v }), onSuccess: refresh }),
+    update: useMutation({ mutationFn: (v: { memoryId: string; content?: string; kind?: string; status?: "active" | "archived" }) => call({ action: "memory_update", squadId, ...v }), onSuccess: refresh }),
+  };
+}

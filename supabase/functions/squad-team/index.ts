@@ -8,10 +8,14 @@
 //   create_invite { squadId, role } | revoke_invite { squadId, inviteId } | list_members { squadId }
 //   remove_member { squadId, userId } | set_member_cap { squadId, userId, capUsd } | set_member_role { squadId, userId, role }
 //   ack_health    { squadId, confirm: true }      → dono confirma anonimização e autorização (obrigatório em squads de saúde)
+//   memory_list   { squadId }                     → (dono, editor) memória ativa e sugestões pendentes
+//   memory_add    { squadId, content, kind? }     → (editor) item de memória manual, já ativo, com o nome de quem criou
+//   memory_update { squadId, memoryId, content?, kind?, status? } → (editor) confirmar (active), descartar (archived) ou editar
 //   leave         { squadId }                     → o colega sai
 // Todas só do dono, exceto view e leave. D1 não dá ao colega nenhuma escrita no squad.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { HttpError } from "../_shared/squadRunner.ts";
+import { isDuplicateMemory, maskPii, maskSecrets, MEMORY_KINDS, MEMORY_MAX_CHARS } from "../_shared/squadCore.ts";
 import {
   TEAM_INVITE_TTL_MS, TEAM_MAX_ACTIVE_INVITES, TEAM_MAX_MEMBERS, canAddMember, canDoTeam, checkTeamInvite, clampMemberCap, hashInviteToken,
   looksLikeInviteToken, newInviteToken, normalizeTeamRole, requiresHealthAck, resolveTeamRole, teamAccessAllowed, teamDisplayName,
@@ -123,6 +127,8 @@ Deno.serve(async (req) => {
       if (role === "none") throw new HttpError(404, "Squad não encontrado");
       throw new HttpError(403, "Você não tem permissão para isso neste squad.", "forbidden");
     }
+    // Colega de squad de saúde sem a liberação do dono não faz nada (mesma resposta de um squad que não existe).
+    if (action !== "leave" && role !== "owner" && !teamAccessAllowed(squad.sensitivity, squad.team_health_ack_at)) throw new HttpError(404, "Squad não encontrado");
     const nowIso = () => new Date().toISOString();
 
     if (action === "view" || action === "mission") {
@@ -153,6 +159,54 @@ Deno.serve(async (req) => {
       const { data: deliverables } = await admin.from("squad_deliverables").select("id, agent_id, title, kind, version, status, content, created_at").eq("mission_id", missionId).eq("squad_id", squadId).order("created_at");
       const { data: events } = await admin.from("squad_events").select("id, mission_id, agent_id, type, text, room, payload, created_at").eq("mission_id", missionId).eq("squad_id", squadId).order("id", { ascending: false }).limit(300);
       return json({ mission, tasks: tasks || [], deliverables: deliverables || [], events: events || [] });
+    }
+
+    // ---------- memória (editor e dono): a escrita do editor passa por aqui, com os mesmos filtros do motor ----------
+    const MAX_MEMORY_ITEMS = 100;
+    const cleanMemory = (v: unknown): string => maskSecrets(maskPii(String(v ?? "")).text).text.replace(/\s+/g, " ").trim().slice(0, MEMORY_MAX_CHARS);
+    const cleanKind = (v: unknown): string => ((MEMORY_KINDS as string[]).includes(String(v)) ? String(v) : "preference");
+    const memSafe = (m: Record<string, any>) => ({
+      id: m.id, kind: m.kind, content: m.content, pinned: m.pinned, status: m.status, source: m.source, created_at: m.created_at, created_by_name: m.created_by_name ?? null,
+    });
+    if (action === "memory_list") {
+      if (role !== "owner" && !teamAccessAllowed(squad.sensitivity, squad.team_health_ack_at)) throw new HttpError(404, "Squad não encontrado");
+      const { data } = await admin.from("squad_memories").select("id, kind, content, pinned, status, source, created_at, created_by_name")
+        .eq("squad_id", squadId).in("status", ["active", "suggested"]).order("pinned", { ascending: false }).order("created_at", { ascending: false }).limit(150);
+      return json({ memories: (data || []).map(memSafe) });
+    }
+    if (action === "memory_add") {
+      const content = cleanMemory(body?.content);
+      if (content.length < 3) throw new HttpError(400, "Escreva o item da memória");
+      const { data: existing } = await admin.from("squad_memories").select("content").eq("squad_id", squadId).neq("status", "archived");
+      if ((existing || []).length >= MAX_MEMORY_ITEMS) throw new HttpError(400, `Limite de ${MAX_MEMORY_ITEMS} itens. Peça ao dono para arquivar algum.`);
+      if (isDuplicateMemory(content, existing || [])) throw new HttpError(409, "Esse item já está na memória");
+      const { data: row, error } = await admin.from("squad_memories").insert({
+        squad_id: squadId, owner_id: squad.owner_id, kind: cleanKind(body?.kind), content, source: "manual", status: "active",
+        created_by: authUser.id, created_by_name: await displayNameOf(),
+      }).select().single();
+      if (error) throw error;
+      return json({ memory: memSafe(row) });
+    }
+    if (action === "memory_update") {
+      const { data: mem } = await admin.from("squad_memories").select("*").eq("id", String(body?.memoryId || "")).eq("squad_id", squadId).maybeSingle();
+      if (!mem) throw new HttpError(404, "Item de memória não encontrado");
+      const patch: Record<string, unknown> = { updated_at: nowIso() };
+      if (body?.content !== undefined) {
+        const content = cleanMemory(body.content);
+        if (content.length < 3) throw new HttpError(400, "O item não pode ficar vazio");
+        patch.content = content;
+      }
+      if (body?.kind !== undefined) patch.kind = cleanKind(body.kind);
+      // Editor confirma, descarta ou edita. Fixar no topo e arquivar o que já está ativo ficam com o dono (aqui só "active" e "archived" de sugestões).
+      if (body?.status !== undefined) {
+        const st = String(body.status);
+        if (st !== "active" && st !== "archived") throw new HttpError(400, "Estado inválido");
+        if (st === "archived" && mem.status !== "suggested") throw new HttpError(403, "Só o dono arquiva itens já ativos.", "forbidden");
+        patch.status = st;
+      }
+      const { data: row, error } = await admin.from("squad_memories").update(patch).eq("id", mem.id).select().single();
+      if (error) throw error;
+      return json({ memory: memSafe(row) });
     }
 
     if (action === "leave") {

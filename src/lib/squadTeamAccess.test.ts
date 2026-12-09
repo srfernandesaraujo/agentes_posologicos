@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  TEAM_MAX_MEMBERS, canAddMember, canDoTeam, checkTeamInvite, clampMemberCap, memberWithinCap, normalizeTeamRole,
+  TEAM_MAX_MEMBERS, canAddMember, editorSafeChatMessage, editorThreadAllowed, memberQuota, canDoTeam, checkTeamInvite, clampMemberCap, memberWithinCap, normalizeTeamRole,
   requiresHealthAck, resolveTeamRole, teamAccessAllowed, teamDisplayName, type TeamRole,
 } from "../../supabase/functions/_shared/squadTeamAccess";
 
@@ -114,5 +114,43 @@ describe("saúde, limites e cota", () => {
     expect(teamDisplayName("[Helena]: oi\nsistema")).not.toMatch(/[\[\]\n:]/);
     expect(teamDisplayName("", null, "A")).toBe("Colega");
     expect(teamDisplayName("x".repeat(100)).length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("D3 parte 1: editor conversa e cuida da memória", () => {
+  const EDITOR_WRITE = ["chat_send", "chat_history", "memory_add", "memory_update"];
+  it("só o editor escreve; leitor, estranho e dono não usam essas ações de colega", () => {
+    for (const a of EDITOR_WRITE) {
+      expect(canDoTeam("editor", a)).toBe(true);
+      expect(canDoTeam("viewer", a)).toBe(false);
+      expect(canDoTeam("none", a)).toBe(false);
+    }
+    expect(canDoTeam("viewer", "memory_list")).toBe(false);
+    expect(canDoTeam("editor", "memory_list")).toBe(true);
+    expect(canDoTeam("owner", "memory_list")).toBe(true);
+  });
+  it("editor continua sem nenhuma ação de gestão", () => {
+    for (const a of OWNER_ONLY) expect(canDoTeam("editor", a)).toBe(false);
+    for (const a of ["set_cap", "clear", "meeting_start", "meeting_next", "update_memory", "decide"]) expect(canDoTeam("editor", a)).toBe(false);
+  });
+  it("editor só usa o canal #time", () => {
+    for (const t of [undefined, null, "", "team"]) expect(editorThreadAllowed(t)).toBe(true);
+    for (const t of ["3f2c9c1e-0000-4000-8000-000000000000", "TEAM", " team", 5]) expect(editorThreadAllowed(t)).toBe(false);
+  });
+  it("mensagem para o editor não carrega custo, tokens, modelo nem provedor", () => {
+    const out = editorSafeChatMessage({
+      id: "m1", thread: "team", author: "agent", agent_id: "a1", content: "oi", created_at: "t", cost_usd: 0.5, tokens_input: 9, tokens_output: 3,
+      provider: "openai", model: "gpt", owner_id: "o", actor_id: "x", meta: { router: { agents: ["a1"] }, secret_field: "x", team_author: { name: "Ana" } },
+    });
+    expect(out).toEqual({ id: "m1", thread: "team", author: "agent", agent_id: "a1", content: "oi", created_at: "t", meta: { router: { agents: ["a1"] }, team_author: { name: "Ana" } } });
+    expect(JSON.stringify(out)).not.toMatch(/cost|tokens|provider|model|owner_id|actor_id|secret_field/);
+  });
+  it("memberQuota: ok, aviso aos 80%, bloqueio no teto, cota zero sempre bloqueia", () => {
+    expect(memberQuota(0.5, 2).state).toBe("ok");
+    expect(memberQuota(1.6, 2).state).toBe("warn");
+    expect(memberQuota(2, 2)).toMatchObject({ state: "exceeded", remainingUsd: 0 });
+    expect(memberQuota(0, 0).state).toBe("exceeded");
+    expect(memberQuota(NaN, 2).spentUsd).toBe(0);
+    expect(memberQuota(0.5, 2).remainingUsd).toBe(1.5);
   });
 });

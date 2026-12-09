@@ -104,6 +104,11 @@ describe("modo conversa", () => {
     expect(t2).toContain("m29");
     expect((t2.match(/\[Dono\]/g) || []).length).toBe(CHAT_HISTORY_LIMIT);
     expect(buildTranscriptMessage([], "só isto")).toBe("Mensagem nova do dono:\nsó isto");
+    // Colega editor: o nome vai na transcrição, e a fala nova não é atribuída ao dono.
+    const t3 = buildTranscriptMessage([{ author: "user", content: "oi", userName: "Ana" }, { author: "user", content: "do dono" }], "e agora?", "Ana");
+    expect(t3).toContain("[Ana]: oi");
+    expect(t3).toContain("[Dono]: do dono");
+    expect(t3).toContain("Mensagem nova de Ana (colega do dono):\ne agora?");
   });
 });
 

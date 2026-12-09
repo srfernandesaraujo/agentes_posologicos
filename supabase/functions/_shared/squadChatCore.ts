@@ -27,7 +27,7 @@ export function looksLikeTeaching(text: string): boolean {
 }
 
 export interface ChatAgent { id: string; slug: string; name: string; role: string }
-export interface ChatLine { author: "user" | "agent" | "system"; agentName?: string; content: string }
+export interface ChatLine { author: "user" | "agent" | "system"; agentName?: string; content: string; /** Nome de quem falou, quando não é o dono (colega editor). */ userName?: string }
 
 /** Minúsculas, sem acento, sem pontuação nas pontas: "Íris" → "iris". */
 export function normName(s: string): string {
@@ -139,10 +139,10 @@ export function clip(text: string, max: number): string {
 }
 
 /** Histórico recente em forma de transcrição (um único bloco de texto evita problemas de alternância de papéis entre provedores). */
-export function buildTranscriptMessage(history: ChatLine[], newText: string): string {
+export function buildTranscriptMessage(history: ChatLine[], newText: string, speaker?: string): string {
   const recent = history.filter((h) => h.author !== "system").slice(-CHAT_HISTORY_LIMIT);
-  const lines = recent.map((h) => `[${h.author === "user" ? "Dono" : h.agentName || "Colega"}]: ${clip(h.content, CHAT_HISTORY_CHARS)}`);
-  return (lines.length ? `Conversa recente:\n${lines.join("\n")}\n\n` : "") + `Mensagem nova do dono:\n${newText}`;
+  const lines = recent.map((h) => `[${h.author === "user" ? h.userName || "Dono" : h.agentName || "Colega"}]: ${clip(h.content, CHAT_HISTORY_CHARS)}`);
+  return (lines.length ? `Conversa recente:\n${lines.join("\n")}\n\n` : "") + `Mensagem nova ${speaker ? `de ${speaker} (colega do dono)` : "do dono"}:\n${newText}`;
 }
 
 // ---------- Reunião ----------
