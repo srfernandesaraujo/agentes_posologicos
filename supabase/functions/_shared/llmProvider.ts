@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readChatStream, estimateTokens } from "./llmStream.ts";
 
 // Provider API endpoints — all OpenAI-compatible except anthropic (native Messages API)
 // NOTE: "github" (GitHub Models, models.inference.ai.azure.com) was removed 2026-09-01 —
@@ -180,6 +181,8 @@ export interface CallProviderParams {
   maxTokens?: number;
   /** Tempo máximo desta chamada (ms). Sem isso a chamada espera o provedor indefinidamente. */
   timeoutMs?: number;
+  /** Só no modo "stream": pede ao provedor o uso de tokens no último pedaço (não muda quem não pede). */
+  streamUsage?: boolean;
 }
 
 export interface CallProviderResult {
@@ -269,6 +272,7 @@ export async function callProvider(params: CallProviderParams): Promise<CallProv
   }
   if (mode === "stream") {
     body.stream = true;
+    if (params.streamUsage) body.stream_options = { include_usage: true };
   }
 
   try {
@@ -344,6 +348,56 @@ export async function callWithFallback(
       return { ...result, provider: key.provider, model };
     }
     console.warn(`Provider ${key.provider} failed: ${result.errorText} — trying next`);
+  }
+  return null;
+}
+
+// Provedores que aceitam `stream_options.include_usage` (os demais têm o uso estimado pelo tamanho do texto).
+const STREAM_USAGE_PROVIDERS = new Set(["google", "openai", "groq", "openrouter"]);
+
+/**
+ * Como `callWithFallback`, mas entrega o texto aos poucos em `onDelta`. Respeita a ordem das chaves do usuário:
+ * provedor sem stream (Anthropic) responde de uma vez e o texto inteiro sai como um único trecho.
+ * Se o stream falha ANTES de qualquer texto, tenta a próxima chave; se cai no meio, devolve o que chegou (`interrupted`).
+ */
+export async function callStreamingWithFallback(
+  supabaseAdmin: SupabaseClient,
+  orderedKeys: OrderedKey[],
+  params: Omit<CallProviderParams, "provider" | "apiKey" | "model" | "mode" | "streamUsage"> & { deadlineAt?: number },
+  onDelta: (text: string) => void,
+): Promise<(FallbackCallResult & { interrupted?: boolean; usageEstimated?: boolean }) | null> {
+  for (const key of orderedKeys) {
+    let timeoutMs = params.timeoutMs;
+    if (params.deadlineAt) {
+      const left = params.deadlineAt - Date.now();
+      if (left < 5000) { console.warn("Prazo da função esgotado: não tenta mais provedores"); break; }
+      timeoutMs = timeoutMs ? Math.min(timeoutMs, left) : left;
+    }
+    const apiKey = await decryptApiKey(supabaseAdmin, key.apiKeyEncrypted);
+    const model = key.model;
+    if (key.provider === "anthropic") {
+      const r = await callProvider({ ...params, timeoutMs, mode: "text", provider: key.provider, apiKey, model });
+      if (r.ok && r.output) { onDelta(r.output); return { ...r, provider: key.provider, model }; }
+      console.warn(`Provider ${key.provider} failed: ${r.errorText} — trying next`);
+      continue;
+    }
+    const r = await callProvider({ ...params, timeoutMs, mode: "stream", streamUsage: STREAM_USAGE_PROVIDERS.has(key.provider), provider: key.provider, apiKey, model });
+    if (!r.ok || !r.streamResponse) {
+      console.warn(`Provider ${key.provider} stream failed: ${r.errorText} — trying next`);
+      continue;
+    }
+    const s = await readChatStream(r.streamResponse, onDelta);
+    if (!s.output.trim()) {
+      console.warn(`Provider ${key.provider} stream returned no text — trying next`);
+      continue;
+    }
+    const usageEstimated = !s.usage;
+    const tokensInput = s.usage?.tokensInput ?? estimateTokens(`${params.systemPrompt || ""}${params.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("")}`);
+    const tokensOutput = s.usage?.tokensOutput ?? estimateTokens(s.output);
+    return {
+      ok: true, output: s.output, finishReason: s.interrupted ? "length" : s.finishReason, tokensInput, tokensOutput,
+      provider: key.provider, model, interrupted: s.interrupted, usageEstimated,
+    };
   }
   return null;
 }

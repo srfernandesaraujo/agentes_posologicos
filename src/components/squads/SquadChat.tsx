@@ -402,7 +402,7 @@ export function SquadChat({ squad, agents, lastMission, onOpenMission, onNewMiss
   const { data: memories = [] } = useSquadMemories(squad.id);
   const { data: chatEvents = [] } = useChatOfficeEvents(squad.id);
   const { data: openQuestions = [] } = useOpenQuestions(squad.id);
-  const { send, setCap, clear, runMeeting } = useChatActions(squad.id);
+  const { send, setCap, clear, runMeeting, streaming: liveAgents } = useChatActions(squad.id);
   const { addMemory, decide, answerQuestion } = useSquadActions();
   const [meetingOpen, setMeetingOpen] = useState(false);
   const [meetingQuestion, setMeetingQuestion] = useState("");
@@ -537,7 +537,7 @@ export function SquadChat({ squad, agents, lastMission, onOpenMission, onNewMiss
     } catch (e: any) { toast.error(e.message || "Não foi possível responder"); }
   };
 
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages.length, send.isPending, thread]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages.length, send.isPending, thread, Object.values(liveAgents).join("").length]);
   useEffect(() => { if (usage) setCapDraft(String(usage.capUsd)); }, [usage?.capUsd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async () => {
@@ -676,7 +676,10 @@ export function SquadChat({ squad, agents, lastMission, onOpenMission, onNewMiss
                 </Bubble>
               ))
             )}
-            {(send.isPending || live.say.isPending) && (
+            {Object.entries(liveAgents).map(([agentId, text]) => (
+              <Bubble key={`live-${agentId}`} m={{ id: `live-${agentId}`, squad_id: squad.id, thread, author: "agent", agent_id: agentId, content: `${text} ▍`, cost_usd: 0, tokens_input: 0, tokens_output: 0, provider: null, model: null, meta: {}, created_at: "" }} agent={agentById.get(agentId)} onMemory={openMemory} onAdjust={() => {}} />
+            ))}
+            {(send.isPending || live.say.isPending) && Object.keys(liveAgents).length === 0 && (
               <div className="flex items-center gap-2 text-xs text-white/50"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {current ? `${current.name} está escrevendo…` : inLive ? "O time está ouvindo…" : "O time está pensando…"}</div>
             )}
             {live.end.isPending && (

@@ -9,7 +9,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { screenInput, maskSecrets, buildMemoryContext, buildMemoryExtractionPrompt, parseMemoryExtraction, type MemoryItem } from "../_shared/squadCore.ts";
 import { getTemplate } from "../_shared/squadTemplates.ts";
-import { getOrderedKeysForUser, callWithFallback, estimateCost, logAiUsage } from "../_shared/llmProvider.ts";
+import { getOrderedKeysForUser, callWithFallback, callStreamingWithFallback, estimateCost, logAiUsage } from "../_shared/llmProvider.ts";
 import { HttpError } from "../_shared/squadRunner.ts";
 import { emitChatEvent, loadMissionContext, runMeetingNext, type AgentRow } from "../_shared/squadChatRunner.ts";
 import {
@@ -86,7 +86,8 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
-    if (action === "send") {
+    // `emit` só existe no envio em stream (SSE): cada mensagem gravada e cada trecho de resposta saem na hora para a tela.
+    const handleSend = async (emit?: (ev: Record<string, unknown>) => void) => {
       const { squad, template } = await loadOwnedSquad(String(body?.squadId || ""));
       const text = cleanChatText(body?.text);
       if (!text) throw new HttpError(400, "Escreva uma mensagem");
@@ -143,6 +144,7 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.from("squad_chat_messages").insert({ squad_id: squad.id, owner_id: user.id, thread, ...row }).select().single();
         if (error) throw error;
         inserted.push(data);
+        emit?.({ type: "message", message: data });
         return data;
       };
       await insert({ author: "user", content: clean, meta: userMeta });
@@ -231,10 +233,13 @@ Deno.serve(async (req) => {
           agentSystemPrompt: agent.system_prompt, agentName: agent.name, team: agents.map((a) => ({ name: a.name, role: a.role })),
           memoryContext, missionContext: missionContextFor(agentId), channel,
         });
-        const res = await callWithFallback(admin, keys, {
+        const callParams = {
           systemPrompt: system, messages: [{ role: "user", content: buildTranscriptMessage(history, clean) }],
-          temperature: 0.5, mode: "text", maxTokens: CHAT_MAX_OUTPUT_TOKENS, deadlineAt,
-        });
+          temperature: 0.5, maxTokens: CHAT_MAX_OUTPUT_TOKENS, deadlineAt,
+        };
+        const res = emit
+          ? await callStreamingWithFallback(admin, keys, callParams, (text) => emit({ type: "delta", agentId: agent.id, text }))
+          : await callWithFallback(admin, keys, { ...callParams, mode: "text" });
         return { agent, res };
       }));
 
@@ -276,7 +281,30 @@ Deno.serve(async (req) => {
             : "A conversa deste mês passou de 80% do teto.",
         });
       }
-      return json({ messages: inserted, usage: usageOf(spentAfter, cap) });
+      return { messages: inserted, usage: usageOf(spentAfter, cap) };
+    };
+
+    if (action === "send") {
+      if (!body?.stream) return json(await handleSend());
+      // Envio em stream: responde já com SSE e roda o mesmo fluxo por trás. Erros viram um evento `error` (mesma mensagem do modo normal).
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const emit = (ev: Record<string, unknown>) => { try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}
+
+`)); } catch { /* cliente desconectou */ } };
+          try {
+            const r = await handleSend(emit);
+            emit({ type: "done", ...r });
+          } catch (e) {
+            const he = e instanceof HttpError;
+            if (!he) console.error("[squad-chat] stream send failed:", (e as Error).message);
+            emit({ type: "error", error: he ? (e as HttpError).message : "Erro interno ao conversar com o time", code: he ? (e as HttpError).code : undefined });
+          }
+          try { controller.close(); } catch { /* já fechado */ }
+        },
+      });
+      return new Response(stream, { headers: { ...corsHeaders, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" } });
     }
 
     // Reunião: o dono faz uma pergunta e até 4 agentes discutem em 2 rodadas; a diretora resume. Cada etapa é uma chamada

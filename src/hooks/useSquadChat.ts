@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/invokeFunction";
+import { streamChatSend, StreamNotStarted } from "@/lib/chatStream";
 import type { SquadEvent, SquadQuestion } from "@/hooks/useSquads";
 
 // Conversa com o Time (Fase A). As mensagens são gravadas pela função `squad-chat`; aqui só se lê (com Realtime) e se envia.
@@ -147,8 +148,36 @@ export function useChatActions(squadId: string) {
     qc.invalidateQueries({ queryKey: ["squad-chat-usage", squadId] });
   };
 
+  // Texto que cada agente já escreveu e ainda não foi gravado (resposta em andamento), por id do agente.
+  const [live, setLive] = useState<Record<string, string>>({});
+  const addMessage = (m: ChatMessage) => {
+    qc.setQueryData<ChatMessage[]>(["squad-chat", squadId], (old = []) => {
+      if (old.some((x) => x.id === m.id)) return old;
+      return [...old, m].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    });
+  };
+
   const send = useMutation({
-    mutationFn: (p: { thread: string; text: string; deliverableId?: string }) => call<{ messages: ChatMessage[]; usage: ChatUsage }>({ action: "send", squadId, ...p }),
+    mutationFn: async (p: { thread: string; text: string; deliverableId?: string }) => {
+      setLive({});
+      try {
+        return await streamChatSend({ action: "send", squadId, ...p }, (ev) => {
+          if (ev.type === "delta") setLive((prev) => ({ ...prev, [ev.agentId]: (prev[ev.agentId] || "") + ev.text }));
+          else if (ev.type === "message") {
+            addMessage(ev.message as ChatMessage);
+            const m = ev.message as ChatMessage;
+            // A resposta gravada substitui o texto em andamento daquele agente.
+            if (m.author !== "user" && m.agent_id) setLive((prev) => { const { [m.agent_id as string]: _gone, ...rest } = prev; return rest; });
+          }
+        }) as { messages: ChatMessage[]; usage: ChatUsage };
+      } catch (e) {
+        // Sem stream (rede ou servidor antes de começar): envio normal, sem perder a mensagem.
+        if (e instanceof StreamNotStarted) return await call<{ messages: ChatMessage[]; usage: ChatUsage }>({ action: "send", squadId, ...p });
+        throw e;
+      } finally {
+        setLive({});
+      }
+    },
     onSuccess: (r) => {
       // Se o servidor sugeriu itens de memória, a aba Memória e os cartões do chat precisam da lista nova.
       if (r.messages.some((m) => m.meta?.memory?.items?.length)) qc.invalidateQueries({ queryKey: ["squad-memories", squadId] });
@@ -207,5 +236,5 @@ export function useChatActions(squadId: string) {
     onSuccess: refresh,
   });
 
-  return { send, setCap, clear, runMeeting };
+  return { send, setCap, clear, runMeeting, streaming: live };
 }
