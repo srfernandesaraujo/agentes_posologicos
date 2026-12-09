@@ -358,6 +358,20 @@ export function SkillsLibraryPanel() {
                         {" "}— com skill {abResult.score_with}/10 · sem skill {abResult.score_without}/10
                       </p>
                       <p className="text-white/60">{abResult.reasoning}</p>
+                      {Array.isArray(abResult.checks) && abResult.checks.length > 0 && (
+                        <details><summary className="cursor-pointer text-white/50">Conferências do juiz ({abResult.checks.length})</summary>
+                          <ul className="mt-1 space-y-0.5 text-xs text-white/70">
+                            {abResult.checks.map((c: any, i: number) => (
+                              <li key={i}>
+                                <b>{c.resposta}</b> · {c.item}: informado {String(c.informado)} → recalculado {String(c.recalculado)}{" "}
+                                <span className={c.status === "ok" ? "text-emerald-400" : c.status === "erro" ? "text-red-400" : "text-white/40"}>
+                                  [{c.status === "nao_verificado" ? "não verificado" : c.status}]
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                       <details><summary className="cursor-pointer text-white/50">Resposta com a skill</summary><pre className="whitespace-pre-wrap text-xs text-white/70 mt-1">{abResult.answer_with}</pre></details>
                       <details><summary className="cursor-pointer text-white/50">Resposta sem a skill</summary><pre className="whitespace-pre-wrap text-xs text-white/70 mt-1">{abResult.answer_without}</pre></details>
                     </div>

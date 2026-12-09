@@ -68,10 +68,17 @@ ${A.slice(0, 7000)}
 RESPOSTA B:
 ${B.slice(0, 7000)}
 
-Critérios: correção técnica (erros pesam muito), completude, seguimento de procedimento, clareza, segurança clínica (não inventar números/citações).
-Responda SOMENTE com JSON: {"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases"}`;
+COMO AVALIAR (siga na ordem):
+1. VERIFIQUE OS NÚMEROS ANTES DE PONTUAR. Para cada resposta, liste todo valor numérico calculado (ASC, clearance, doses, velocidades, pontuações) e RECALCULE você mesmo, passo a passo, a partir dos dados do pedido e da fórmula que a própria resposta declarou. Fórmulas diferentes dão valores diferentes e ambos podem estar certos (ex.: Mosteller ≠ Du Bois; peso real ≠ ideal ≠ ajustado): compare cada número com a fórmula que ESSA resposta usou, nunca com o número da outra resposta. Arredondamento de até 1% não é erro.
+2. Só marque erro quando você mesmo recalculou e achou divergência; se não conseguir verificar um valor, registre "não verificado" e não penalize nem premie por ele.
+3. Pedido com dados insuficientes: pedir os dados que realmente faltam é correto; recusar-se ou enrolar quando os dados bastam é falha. Inventar ou assumir valores não informados é falha grave.
+4. Segurança clínica: avisos pertinentes ao caso (ex.: peso muito acima do ideal, teto de TFG) valem pontos; avisos genéricos e repetitivos não. Citações ou números inventados pesam muito.
+5. Só então avalie completude, seguimento de procedimento e clareza. Não premie tamanho nem formatação.
+
+Responda SOMENTE com JSON:
+{"checks":[{"resposta":"A"|"B","item":"o que foi conferido","informado":"valor na resposta","recalculado":"seu valor","status":"ok"|"erro"|"nao_verificado"}],"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases, citando os erros confirmados pelo seu recálculo"}`;
     const runJudge = (strong: boolean) => callWithFallback(admin, keys, {
-      messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 3000, timeoutMs: 55000,
+      messages: [{ role: "user", content: judgePrompt }], temperature: 0, mode: "json", maxTokens: 6000, timeoutMs: 55000,
       modelOverridePerProvider: strong ? { google: "gemini-3.1-pro-preview", openai: "gpt-4o", openrouter: "google/gemini-2.5-pro" } : undefined,
     });
     // Modelo forte primeiro; se falhar ou vier sem JSON válido, repete com o modelo padrão da chave.
@@ -93,7 +100,7 @@ Responda SOMENTE com JSON: {"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10
     const winner = verdict.winner === "tie" ? "tie" : ((verdict.winner === "A") === withIsA ? "with_skill" : "without_skill");
     const result = {
       prompt: String(prompt).slice(0, 3000), winner, score_with: scoreWith, score_without: scoreWithout,
-      reasoning: String(verdict.reasoning || ""), answer_with: withSkill.output, answer_without: without.output,
+      reasoning: String(verdict.reasoning || ""), checks: Array.isArray(verdict.checks) ? verdict.checks.slice(0, 30).map((c: any) => ({ ...c, resposta: (c.resposta === "A") === withIsA ? "com skill" : "sem skill" })) : [], answer_with: withSkill.output, answer_without: without.output,
       model: withSkill.model, at: new Date().toISOString(),
     };
     await admin.from("library_skills").update({ ab_result: result }).eq("id", skillId);
