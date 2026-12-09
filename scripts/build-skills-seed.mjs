@@ -11,6 +11,7 @@ let sql = `-- Biblioteca inicial de skills (escritas à mão, fonte: supabase/sk
 `;
 const slugs = [];
 const batch2 = [];
+const batch3 = [];
 for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   const raw = readFileSync(`${dir}/${f}`, "utf8").replace(/\r\n/g, "\n");
   const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -20,6 +21,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   if (meta.slug !== f.replace(/\.md$/, "")) throw new Error(`${f}: slug diferente do arquivo`);
   if (meta.description.length > 400) throw new Error(`${f}: descrição longa`);
   const body = m[2].trim();
+  if (meta.batch === "3") { batch3.push({ meta, body }); continue; } // lote 3 (abaixo)
   if (meta.batch === "2") { batch2.push({ meta, body }); continue; } // vai para a migração de ferramentas (abaixo)
   slugs.push(meta.slug);
   sql += `
@@ -90,3 +92,31 @@ ON CONFLICT (skill_id, path) DO UPDATE SET content = EXCLUDED.content, sort_orde
 }
 writeFileSync(toolsOut, tsql);
 console.log(`${batch2.length} skills com ferramentas + ${nb2files} arquivos -> ${toolsOut}`);
+
+// ---- Lote 3: escores clínicos (mesmo formato do lote 2) -> migração própria ----
+const out3 = "supabase/migrations/20261213100000_skills_escores_clinicos.sql";
+let s3 = `-- Lote 3: skill escores-clinicos (ferramentas calc_ckd_epi, calc_cha2ds2vasc, calc_hasbled, calc_curb65, calc_child_pugh, calc_meld). Idempotente.
+`;
+let n3files = 0;
+for (const { meta, body } of batch3) {
+  const tools = (meta.tools || "").split(",").map((x) => x.trim()).filter(Boolean);
+  s3 += `
+INSERT INTO public.library_skills (slug, name, description, instructions_md, category, status, source, tools)
+VALUES (${q(meta.slug)}, ${q(meta.name)}, ${q(meta.description)}, ${q(body)}, ${q(meta.category)}, 'draft', 'manual', ${tools.length ? arr(tools) : "NULL"})
+ON CONFLICT (slug) DO NOTHING;
+`;
+  const d = `${dir}/${meta.slug}`;
+  if (!existsSync(d)) continue;
+  walk(d).filter((x) => x.endsWith(".md")).sort().forEach((rel, i) => {
+    const content = readFileSync(`${d}/${rel}`, "utf8").replace(/\r\n/g, "\n").trim();
+    if (!/^<!--\s*quando:/i.test(content)) throw new Error(`${meta.slug}/${rel}: falta <!-- quando: ... -->`);
+    s3 += `
+INSERT INTO public.library_skill_files (skill_id, path, content, sort_order)
+SELECT id, ${q(rel)}, ${q(content)}, ${i} FROM public.library_skills WHERE slug = ${q(meta.slug)}
+ON CONFLICT (skill_id, path) DO UPDATE SET content = EXCLUDED.content, sort_order = EXCLUDED.sort_order;
+`;
+    n3files++;
+  });
+}
+writeFileSync(out3, s3);
+console.log(`${batch3.length} skills (lote 3) + ${n3files} arquivos -> ${out3}`);

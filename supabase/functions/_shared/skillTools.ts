@@ -280,8 +280,206 @@ const calcNaranjo: SkillTool = {
   },
 };
 
+
+// ---- Lote clínico: escores e função orgânica (fórmulas publicadas, sem interpretação de conduta) -----------
+
+/** CKD-EPI 2021 (creatinina, sem raça), mL/min/1,73 m². Inker et al., NEJM 2021. */
+export function ckdEpi2021(age: number, sex: "M" | "F", scrMgDl: number): number {
+  const k = sex === "F" ? 0.7 : 0.9;
+  const a = sex === "F" ? -0.241 : -0.302;
+  const r = scrMgDl / k;
+  return 142 * Math.pow(Math.min(r, 1), a) * Math.pow(Math.max(r, 1), -1.2) * Math.pow(0.9938, age) * (sex === "F" ? 1.012 : 1);
+}
+
+const yn = (name: string, label: string, description: string): ToolParam =>
+  ({ name, label, type: "enum", options: ["sim", "nao"], description: `${description} Responda só se o usuário informou; senão omita.` });
+const isYes = (v: any) => v === "sim";
+const sexParam: ToolParam = { name: "sexo", label: "sexo", type: "enum", options: ["M", "F"], description: "sexo biológico: M ou F" };
+const ageParam = (max = 120): ToolParam => ({ name: "idade", label: "idade (anos)", type: "number", unit: "anos", min: 0, max, description: "idade em anos completos" });
+
+const calcCkdEpi: SkillTool = {
+  name: "calc_ckd_epi",
+  title: "TFG estimada CKD-EPI 2021 (creatinina)",
+  description: "Taxa de filtração glomerular estimada (mL/min/1,73 m²) pela equação CKD-EPI 2021 sem raça. Diferente de Cockcroft-Gault (mL/min): serve para estadiamento de DRC, não para ajuste de dose por bula.",
+  params: [ageParam(120), sexParam,
+    { name: "creatinina_mg_dl", label: "creatinina sérica (mg/dL)", type: "number", unit: "mg/dL", min: 0.2, max: 15, description: "creatinina sérica em mg/dL" }],
+  missing: (p) => need(p, [["idade", "idade (anos)"], ["sexo", "sexo"], ["creatinina_mg_dl", "creatinina sérica (mg/dL)"]]),
+  run(p) {
+    const e = ckdEpi2021(p.idade, p.sexo, p.creatinina_mg_dl);
+    const stage = e >= 90 ? "G1 (≥ 90)" : e >= 60 ? "G2 (60–89)" : e >= 45 ? "G3a (45–59)" : e >= 30 ? "G3b (30–44)" : e >= 15 ? "G4 (15–29)" : "G5 (< 15)";
+    return {
+      ok: true,
+      warnings: ["Estimativa normalizada por 1,73 m² (não por peso). Para ajuste de dose, confira qual medida a bula do fármaco usa (Cockcroft-Gault é a mais comum). Vale para creatinina estável."],
+      results: [`TFG (CKD-EPI 2021) = ${fmt(e, 1)} mL/min/1,73 m²`, `Categoria de TFG (KDIGO) = ${stage}`],
+      formula: "142 × mín(Scr/κ,1)^α × máx(Scr/κ,1)^−1,200 × 0,9938^idade × 1,012 (se mulher); κ = 0,7 (F) / 0,9 (M); α = −0,241 (F) / −0,302 (M)",
+    };
+  },
+};
+
+const chaParams: ToolParam[] = [
+  yn("icc", "insuficiência cardíaca / disfunção de VE", "insuficiência cardíaca ou disfunção ventricular esquerda"),
+  yn("has", "hipertensão arterial", "hipertensão arterial"),
+  ageParam(120),
+  yn("dm", "diabetes mellitus", "diabetes mellitus"),
+  yn("avc", "AVC/AIT/tromboembolismo prévio", "AVC, AIT ou tromboembolismo sistêmico prévio"),
+  yn("vascular", "doença vascular (IAM prévio, DAP, placa aórtica)", "infarto prévio, doença arterial periférica ou placa aórtica"),
+  sexParam,
+];
+const calcCha: SkillTool = {
+  name: "calc_cha2ds2vasc",
+  title: "CHA₂DS₂-VASc (risco de AVC na fibrilação atrial)",
+  description: "Pontua CHA₂DS₂-VASc na fibrilação atrial não valvar. Só inclua fatores que o usuário informou; fator omitido bloqueia o cálculo.",
+  params: chaParams,
+  missing: (p) => chaParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const parts: Array<[string, number]> = [
+      ["ICC", isYes(p.icc) ? 1 : 0], ["HAS", isYes(p.has) ? 1 : 0],
+      ["Idade ≥ 75", p.idade >= 75 ? 2 : 0], ["DM", isYes(p.dm) ? 1 : 0], ["AVC/AIT/TE", isYes(p.avc) ? 2 : 0],
+      ["Doença vascular", isYes(p.vascular) ? 1 : 0], ["Idade 65–74", p.idade >= 65 && p.idade < 75 ? 1 : 0], ["Sexo feminino", p.sexo === "F" ? 1 : 0],
+    ];
+    const score = parts.reduce((a, [, v]) => a + v, 0);
+    return {
+      ok: true,
+      warnings: ["Escore é apoio à decisão sobre anticoagulação; a indicação final considera também risco de sangramento (ex.: HAS-BLED) e as diretrizes vigentes. Não vale para estenose mitral moderada/grave nem válvula mecânica."],
+      results: [`CHA₂DS₂-VASc = ${score}`, `Componentes pontuados = ${parts.filter(([, v]) => v).map(([n, v]) => `${n} (${v})`).join(", ") || "nenhum"}`],
+      formula: "ICC 1 + HAS 1 + idade ≥ 75 = 2 + DM 1 + AVC/AIT/TE 2 + doença vascular 1 + idade 65–74 = 1 + sexo feminino 1 (Lip et al., 2010)",
+    };
+  },
+};
+
+const hasbledParams: ToolParam[] = [
+  yn("pas_maior_160", "pressão sistólica > 160 mmHg (não controlada)", "hipertensão não controlada, PAS > 160 mmHg"),
+  yn("renal", "disfunção renal (diálise, transplante ou creatinina > 2,26 mg/dL)", "disfunção renal: diálise, transplante ou creatinina ≥ 2,26 mg/dL"),
+  yn("hepatica", "disfunção hepática (cirrose, bilirrubina > 2× ou transaminases > 3× o limite)", "cirrose ou bilirrubina > 2× e AST/ALT > 3× o limite superior"),
+  yn("avc", "AVC prévio", "AVC prévio"),
+  yn("sangramento", "sangramento maior prévio ou predisposição", "sangramento prévio, predisposição ou anemia"),
+  yn("inr_labil", "INR lábil (TTR < 60%)", "INR instável ou tempo na faixa terapêutica < 60% (só se em uso de varfarina)"),
+  ageParam(120),
+  yn("antiplaquetario_ains", "uso de antiplaquetário ou AINE", "uso concomitante de antiplaquetário ou AINE"),
+  yn("alcool", "álcool (≥ 8 doses/semana)", "uso excessivo de álcool"),
+];
+const calcHasbled: SkillTool = {
+  name: "calc_hasbled",
+  title: "HAS-BLED (risco de sangramento em anticoagulação)",
+  description: "Pontua HAS-BLED. Só inclua itens que o usuário informou; item omitido bloqueia o cálculo.",
+  params: hasbledParams,
+  missing: (p) => hasbledParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const parts: Array<[string, boolean]> = [
+      ["Hipertensão não controlada", isYes(p.pas_maior_160)], ["Disfunção renal", isYes(p.renal)], ["Disfunção hepática", isYes(p.hepatica)],
+      ["AVC prévio", isYes(p.avc)], ["Sangramento prévio", isYes(p.sangramento)], ["INR lábil", isYes(p.inr_labil)],
+      ["Idade > 65", p.idade > 65], ["Antiplaquetário/AINE", isYes(p.antiplaquetario_ains)], ["Álcool", isYes(p.alcool)],
+    ];
+    const score = parts.filter(([, v]) => v).length;
+    return {
+      ok: true,
+      warnings: ["Pontuação ≥ 3 sinaliza risco elevado e pede atenção aos fatores modificáveis; não é, por si, motivo para suspender anticoagulação."],
+      results: [`HAS-BLED = ${score}`, `Itens pontuados = ${parts.filter(([, v]) => v).map(([n]) => n).join(", ") || "nenhum"}`],
+      formula: "1 ponto para cada: hipertensão (PAS > 160), disfunção renal, disfunção hepática, AVC, sangramento, INR lábil, idade > 65, fármacos (antiplaquetário/AINE), álcool (Pisters et al., 2010)",
+    };
+  },
+};
+
+const curbParams: ToolParam[] = [
+  yn("confusao", "confusão mental de início recente", "confusão mental nova"),
+  { name: "ureia_mg_dl", label: "ureia (mg/dL) ou BUN", type: "number", unit: "mg/dL de ureia", min: 5, max: 500, description: "ureia sérica em mg/dL (se o usuário deu BUN, multiplique por 2,14; se mmol/L, multiplique por 6,0)" },
+  { name: "fr", label: "frequência respiratória (irpm)", type: "number", unit: "irpm", min: 4, max: 80, description: "frequência respiratória" },
+  { name: "pas", label: "pressão sistólica (mmHg)", type: "number", unit: "mmHg", min: 40, max: 300, description: "pressão arterial sistólica" },
+  { name: "pad", label: "pressão diastólica (mmHg)", type: "number", unit: "mmHg", min: 20, max: 200, description: "pressão arterial diastólica" },
+  ageParam(120),
+];
+const calcCurb: SkillTool = {
+  name: "calc_curb65",
+  title: "CURB-65 (gravidade da pneumonia comunitária)",
+  description: "Pontua CURB-65 (confusão, ureia > 42 mg/dL, FR ≥ 30, PA baixa, idade ≥ 65).",
+  params: curbParams,
+  missing: (p) => curbParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const parts: Array<[string, boolean]> = [
+      ["Confusão", isYes(p.confusao)], ["Ureia > 42 mg/dL", p.ureia_mg_dl > 42], ["FR ≥ 30", p.fr >= 30],
+      ["PA baixa (PAS < 90 ou PAD ≤ 60)", p.pas < 90 || p.pad <= 60], ["Idade ≥ 65", p.idade >= 65],
+    ];
+    const score = parts.filter(([, v]) => v).length;
+    const risk = score <= 1 ? "baixo risco (0–1)" : score === 2 ? "risco intermediário (2)" : "alto risco (≥ 3)";
+    return {
+      ok: true,
+      warnings: ["Escore apoia a decisão sobre o local de tratamento; considere também saturação, comorbidades e contexto social. Não define antibiótico."],
+      results: [`CURB-65 = ${score}`, `Estratificação = ${risk}`, `Itens pontuados = ${parts.filter(([, v]) => v).map(([n]) => n).join(", ") || "nenhum"}`],
+      formula: "1 ponto cada: confusão, ureia > 7 mmol/L (≈ 42 mg/dL), FR ≥ 30, PAS < 90 ou PAD ≤ 60, idade ≥ 65 (Lim et al., Thorax 2003)",
+    };
+  },
+};
+
+const cpParams: ToolParam[] = [
+  { name: "bilirrubina_mg_dl", label: "bilirrubina total (mg/dL)", type: "number", unit: "mg/dL", min: 0.1, max: 60, description: "bilirrubina total" },
+  { name: "albumina_g_dl", label: "albumina (g/dL)", type: "number", unit: "g/dL", min: 0.5, max: 6, description: "albumina sérica" },
+  { name: "inr", label: "INR", type: "number", min: 0.5, max: 10, description: "INR" },
+  { name: "ascite", label: "ascite", type: "enum", options: ["ausente", "leve_ou_controlada", "moderada_a_grave"], description: "ascite: ausente, leve/controlada com diurético, ou moderada a grave/refratária" },
+  { name: "encefalopatia", label: "encefalopatia hepática", type: "enum", options: ["ausente", "grau_1_2", "grau_3_4"], description: "encefalopatia: ausente, grau 1–2 (ou controlada com medicação), grau 3–4" },
+];
+const calcChildPugh: SkillTool = {
+  name: "calc_child_pugh",
+  title: "Child-Pugh (cirrose)",
+  description: "Pontua Child-Pugh (bilirrubina, albumina, INR, ascite, encefalopatia) e classifica A/B/C. Todos os 5 itens são necessários.",
+  params: cpParams,
+  missing: (p) => cpParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const bili = p.bilirrubina_mg_dl < 2 ? 1 : p.bilirrubina_mg_dl <= 3 ? 2 : 3;
+    const alb = p.albumina_g_dl > 3.5 ? 1 : p.albumina_g_dl >= 2.8 ? 2 : 3;
+    const inr = p.inr < 1.7 ? 1 : p.inr <= 2.3 ? 2 : 3;
+    const asc = p.ascite === "ausente" ? 1 : p.ascite === "leve_ou_controlada" ? 2 : 3;
+    const enc = p.encefalopatia === "ausente" ? 1 : p.encefalopatia === "grau_1_2" ? 2 : 3;
+    const score = bili + alb + inr + asc + enc;
+    const cls = score <= 6 ? "A (5–6)" : score <= 9 ? "B (7–9)" : "C (10–15)";
+    return {
+      ok: true,
+      warnings: ["Ajuste de dose por Child-Pugh depende da bula/fonte de cada fármaco: este resultado só classifica a função hepática."],
+      results: [`Child-Pugh = ${score} pontos`, `Classe = ${cls}`, `Por item = bilirrubina ${bili}, albumina ${alb}, INR ${inr}, ascite ${asc}, encefalopatia ${enc}`],
+      formula: "bilirrubina < 2 / 2–3 / > 3 = 1/2/3; albumina > 3,5 / 2,8–3,5 / < 2,8 = 1/2/3; INR < 1,7 / 1,7–2,3 / > 2,3 = 1/2/3; ascite e encefalopatia 1/2/3 (Pugh et al., 1973)",
+    };
+  },
+};
+
+/** MELD (UNOS 2016) e MELD-Na. Limites: valores < 1 viram 1; creatinina máx. 4; Na entre 125 e 137. */
+export function meld(bili: number, inr: number, cr: number, dialysis: boolean): number {
+  const b = Math.max(1, bili), i = Math.max(1, inr);
+  const c = dialysis ? 4 : Math.min(4, Math.max(1, cr));
+  return Math.round(3.78 * Math.log(b) + 11.2 * Math.log(i) + 9.57 * Math.log(c) + 6.43);
+}
+export function meldNa(meldScore: number, na: number): number {
+  const n = Math.min(137, Math.max(125, na));
+  return Math.round(meldScore + 1.32 * (137 - n) - 0.033 * meldScore * (137 - n));
+}
+const meldParams: ToolParam[] = [
+  { name: "bilirrubina_mg_dl", label: "bilirrubina total (mg/dL)", type: "number", unit: "mg/dL", min: 0.1, max: 60, description: "bilirrubina total" },
+  { name: "inr", label: "INR", type: "number", min: 0.5, max: 10, description: "INR" },
+  { name: "creatinina_mg_dl", label: "creatinina sérica (mg/dL)", type: "number", unit: "mg/dL", min: 0.2, max: 15, description: "creatinina sérica" },
+  { name: "sodio_meq_l", label: "sódio (mEq/L), opcional para MELD-Na", type: "number", unit: "mEq/L", min: 100, max: 170, description: "sódio sérico; omita se não informado" },
+  yn("dialise", "diálise ≥ 2× na última semana", "diálise duas ou mais vezes na última semana"),
+];
+const calcMeld: SkillTool = {
+  name: "calc_meld",
+  title: "MELD e MELD-Na (gravidade na hepatopatia)",
+  description: "Calcula MELD (bilirrubina, INR, creatinina) e, se houver sódio, MELD-Na. Informe diálise se o usuário disse; sem essa informação o cálculo assume que não houve.",
+  params: meldParams,
+  missing: (p) => need(p, [["bilirrubina_mg_dl", "bilirrubina total (mg/dL)"], ["inr", "INR"], ["creatinina_mg_dl", "creatinina sérica (mg/dL)"]]),
+  run(p) {
+    const dial = isYes(p.dialise);
+    const m = meld(p.bilirrubina_mg_dl, p.inr, p.creatinina_mg_dl, dial);
+    const res = [`MELD = ${m}`];
+    const warnings = ["Escala usada para priorização em transplante e prognóstico; não orienta ajuste de dose. Valores abaixo de 1 foram tratados como 1 e a creatinina limitada a 4 mg/dL."];
+    if (!has(p.dialise)) warnings.push("Diálise não informada: assumido que não houve.");
+    if (has(p.sodio_meq_l)) res.push(`MELD-Na = ${meldNa(m, p.sodio_meq_l)}`);
+    else warnings.push("Sódio não informado: MELD-Na não calculado.");
+    return {
+      ok: true, warnings, results: res,
+      formula: "MELD = 3,78·ln(bili) + 11,2·ln(INR) + 9,57·ln(Cr) + 6,43; MELD-Na = MELD + 1,32·(137−Na) − 0,033·MELD·(137−Na), Na limitado a 125–137 (Kamath 2001; UNOS 2016)",
+    };
+  },
+};
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 
