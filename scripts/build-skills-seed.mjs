@@ -28,3 +28,32 @@ ON CONFLICT (slug) DO NOTHING;
 }
 writeFileSync(out, sql);
 console.log(`${slugs.length} skills -> ${out}`);
+
+// ---- Arquivos de apoio: supabase/skills-seed/<slug>/<pasta>/<arquivo>.md -> migração própria ----
+// (a migração das skills já foi aplicada; esta só insere/atualiza arquivos, idempotente por skill+caminho)
+import { existsSync, statSync } from "node:fs";
+const filesOut = "supabase/migrations/20261210130000_seed_skills_files.sql";
+const walk = (d, base = "") => readdirSync(d).flatMap((n) => {
+  const p = `${d}/${n}`;
+  return statSync(p).isDirectory() ? walk(p, `${base}${n}/`) : [`${base}${n}`];
+});
+let fsql = `-- Arquivos de apoio (modelos, checklists, referências) das skills do seed. Fonte: supabase/skills-seed/<slug>/.
+-- Idempotente: reexecutar atualiza o conteúdo. Só afeta skills que existem (slug).
+`;
+let nfiles = 0;
+for (const slug of slugs) {
+  const d = `${dir}/${slug}`;
+  if (!existsSync(d)) continue;
+  walk(d).filter((x) => x.endsWith(".md")).sort().forEach((rel, i) => {
+    const content = readFileSync(`${d}/${rel}`, "utf8").replace(/\r\n/g, "\n").trim();
+    if (!/^<!--\s*quando:/i.test(content)) throw new Error(`${slug}/${rel}: falta <!-- quando: ... --> na primeira linha`);
+    fsql += `
+INSERT INTO public.library_skill_files (skill_id, path, content, sort_order)
+SELECT id, ${q(rel)}, ${q(content)}, ${i} FROM public.library_skills WHERE slug = ${q(slug)}
+ON CONFLICT (skill_id, path) DO UPDATE SET content = EXCLUDED.content, sort_order = EXCLUDED.sort_order;
+`;
+    nfiles++;
+  });
+}
+writeFileSync(filesOut, fsql);
+console.log(`${nfiles} arquivos -> ${filesOut}`);

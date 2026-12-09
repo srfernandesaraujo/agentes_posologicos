@@ -6,6 +6,13 @@ import { callWithFallback, getOrderedKeysWithAdminFallback } from "./llmProvider
 
 const MAX_SKILLS = 2;
 const MAX_CHARS_PER_SKILL = 14000;
+const MAX_FILE_CHARS_PER_SKILL = 12000; // orçamento só dos arquivos de apoio de cada skill
+
+// Primeira linha do arquivo: <!-- quando: descrição de quando carregar -->
+function fileHint(content: string): string {
+  const m = (content || "").match(/^\s*<!--\s*quando:\s*([\s\S]*?)-->/i);
+  return m ? m[1].trim() : "";
+}
 const MIN_INPUT_CHARS = 12;
 
 export async function buildSkillsContext(
@@ -27,6 +34,17 @@ export async function buildSkillsContext(
     const catalog = (rows || []).filter(
       (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
     );
+    // Arquivos de apoio por skill (divulgação progressiva: o roteador vê só caminho + "quando carregar").
+    const filesBySkill = new Map<string, Array<{ path: string; content: string; hint: string }>>();
+    if (catalog.length) {
+      const { data: allFiles } = await admin.from("library_skill_files")
+        .select("skill_id, path, content, sort_order").in("skill_id", catalog.map((c: any) => c.id)).order("sort_order");
+      for (const f of (allFiles || []) as any[]) {
+        const arr = filesBySkill.get(f.skill_id) || [];
+        arr.push({ path: f.path, content: f.content, hint: fileHint(f.content) });
+        filesBySkill.set(f.skill_id, arr);
+      }
+    }
     const autoGen = opts.allowGeneration !== false && Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
     if (catalog.length === 0 && !autoGen) return "";
 
@@ -48,7 +66,7 @@ export async function buildSkillsContext(
       ? catalog.map((s: any) => `- ${s.slug}: ${s.name} — ${s.description}`).join("\n")
       : "(vazio)";
     const prompt =
-`Você é o roteador de skills de um sistema de agentes. Dado o pedido do usuário, escolha até ${MAX_SKILLS} skills do catálogo que realmente ajudariam a executar a tarefa. Se nenhuma se aplicar claramente, devolva lista vazia. Não force escolha.
+`Você é o roteador de skills de um sistema de agentes. Dado o pedido do usuário, escolha até ${MAX_SKILLS} skills do catálogo que realmente ajudariam a executar a tarefa. Se nenhuma se aplicar claramente, devolva lista vazia. Não force escolha. Algumas skills têm arquivos de apoio (modelos, checklists, referências): para cada skill escolhida, liste em "files" apenas os arquivos cujo momento de uso ("carregar quando") corresponde a este pedido; não carregue arquivos desnecessários.
 
 CATÁLOGO:
 ${list}
@@ -64,7 +82,7 @@ ${autoGen ? `LACUNA: se nenhuma skill do catálogo serve E o pedido é uma taref
 JÁ EM ELABORAÇÃO (não peça de novo):
 ${inProgress || "(nada)"}
 
-Responda SOMENTE com JSON: {"skills": ["slug1"], "gap": null}  ou, com lacuna: {"skills": [], "gap": {"topic": "tema da skill que falta, curto e genérico (não o pedido literal)"}}` : `Responda SOMENTE com JSON: {"skills": ["slug1", "slug2"]}`}`;
+Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arquivo.md"]}], "gap": null}  ou, com lacuna: {"skills": [], "gap": {"topic": "tema da skill que falta, curto e genérico (não o pedido literal)"}}` : `Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arquivo.md"]}]}`}`;
 
     const res = await callWithFallback(admin, keys, {
       messages: [{ role: "user", content: prompt }],
@@ -75,8 +93,13 @@ Responda SOMENTE com JSON: {"skills": ["slug1"], "gap": null}  ou, com lacuna: {
     });
     if (!res?.ok || !res.output) return "";
     const parsed = JSON.parse(res.output.replace(/^```json\s*|```$/g, "").trim());
-    const wanted: string[] = Array.isArray(parsed?.skills) ? parsed.skills : [];
-    const chosen = catalog.filter((s: any) => wanted.includes(s.slug)).slice(0, MAX_SKILLS);
+    // Aceita ["slug"] (formato antigo: carrega todos os arquivos) ou [{slug, files}].
+    const wantedFiles = new Map<string, string[] | null>();
+    for (const w of (Array.isArray(parsed?.skills) ? parsed.skills : []) as any[]) {
+      if (typeof w === "string") wantedFiles.set(w, null);
+      else if (w && typeof w.slug === "string") wantedFiles.set(w.slug, Array.isArray(w.files) ? w.files.filter((x: any) => typeof x === "string") : []);
+    }
+    const chosen = catalog.filter((s: any) => wantedFiles.has(s.slug)).slice(0, MAX_SKILLS);
     if (chosen.length === 0) {
       const topic = typeof parsed?.gap?.topic === "string" ? parsed.gap.topic.trim() : "";
       if (autoGen && topic.length >= 5) await requestGeneration(admin, { topic, input, agentSlug: opts.agentSlug, userId: opts.userId });

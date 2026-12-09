@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
 
     let body = (skill as any).instructions_md as string;
     for (const f of (files || []) as any[]) body += `\n\n### Arquivo: ${f.path}\n${f.content}`;
-    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 14000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.`;
+    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.`;
 
     const ask = (system: string) => callWithFallback(admin, keys, {
       systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 6000, timeoutMs: 55000,
