@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "npm:fflate@0.8.2";
 import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
-import { buildSkillsContext } from "../_shared/skillRouter.ts";
+import { buildSkillsContext, validateAndRepair } from "../_shared/skillRouter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -6941,7 +6941,14 @@ Deno.serve(async (req) => {
     });
 
     // Wrapper for successful AI responses - deducts credits and logs usage server-side
+    const skillOut = { validators: [] as string[] }; // preenchido pelo roteador de skills
     const successResponse = async (output: string, usageMeta?: { provider: string; model: string; tokensInput: number; tokensOutput: number; promptType?: string }) => {
+      if (skillOut.validators.length) {
+        try {
+          const v = await validateAndRepair(createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), userId || null, skillOut.validators, output);
+          output = v.output;
+        } catch (_) { /* validador nunca derruba a resposta */ }
+      }
       try {
         await deductCredits(output);
       } catch (e) {
@@ -7756,6 +7763,7 @@ Deno.serve(async (req) => {
           userId: userId || null,
           input,
           history: conversationHistory,
+          out: skillOut,
         });
       } catch (_) { /* ignore */ }
 
@@ -7994,7 +8002,7 @@ ragContext = "\n\n<CONTEXTO_BASE_CONHECIMENTO>\nUse as seguintes fontes de conhe
     try {
       finalSystemPrompt += await buildSkillsContext(serviceClient, {
         agentSlug: `custom:${customAgent.id}`, userId: userId || customAgent.user_id || null, input,
-        history: conversationHistory, allowGeneration: false,
+        history: conversationHistory, allowGeneration: false, out: skillOut,
       });
     } catch (_) { /* ignore */ }
 

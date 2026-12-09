@@ -3,6 +3,7 @@
 // Divulgação progressiva: o modelo só vê nome+descrição; o conteúdo só entra se for escolhido.
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "./llmProvider.ts";
+import { SKILL_VALIDATORS, runValidators, buildRepairPrompt } from "./skillValidators.ts";
 import { SKILL_TOOLS, buildToolExtractionPrompt, parseToolCalls, runToolCalls } from "./skillTools.ts";
 
 const MAX_SKILLS = 2;
@@ -44,6 +45,8 @@ export async function buildSkillsContext(
     agentSlug: string; userId: string | null; input: string; history?: Array<{ role: string; content: any }>;
     /** Só agentes nativos disparam a geração automática de skills; custom/squads apenas consomem a biblioteca. */
     allowGeneration?: boolean;
+    /** Recebe os validadores (em código) das skills escolhidas, para conferir a resposta final. */
+    out?: { validators: string[] };
   },
 ): Promise<string> {
   try {
@@ -52,10 +55,10 @@ export async function buildSkillsContext(
 
     let { data: rows, error: rowsErr } = await admin
       .from("library_skills")
-      .select("id, slug, name, description, agent_slugs, tools")
+      .select("id, slug, name, description, agent_slugs, tools, validators")
       .eq("status", "approved");
     if (rowsErr) { // coluna "tools" ainda não migrada: segue sem ferramentas em vez de desligar as skills
-      ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id").eq("status", "approved") as any);
+      ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id, validators:id").eq("status", "approved") as any);
     }
     const catalog = (rows || []).filter(
       (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
@@ -146,6 +149,7 @@ Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arqu
     // Ferramentas determinísticas declaradas pelas skills escolhidas.
     const toolNames = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.tools) ? s.tools : [])))].filter((n: any) => SKILL_TOOLS[n]) as string[];
     const toolsBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, input, recent) : "";
+    if (opts.out) opts.out.validators = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.validators) ? s.validators : [])))].filter((n: any) => SKILL_VALIDATORS[n]) as string[];
     await admin.rpc("increment_library_skill_usage", { _ids: chosen.map((s: any) => s.id) });
     await admin.from("library_skill_usage").insert(chosen.map((s: any) => ({ skill_id: s.id, agent_key: opts.agentSlug })));
     console.log(`skillRouter: loaded ${chosen.map((s: any) => s.slug).join(", ")} for ${opts.agentSlug}`);
@@ -155,6 +159,36 @@ ${toolsBlock}` : ""}`;
   } catch (e) {
     console.warn("skillRouter error:", (e as Error).message);
     return "";
+  }
+}
+
+/**
+ * Confere a resposta pronta com os validadores das skills usadas. Se houver problema, pede UMA correção ao modelo;
+ * só troca o texto se a versão corrigida tiver menos problemas. Falha sempre devolve o original.
+ */
+export async function validateAndRepair(
+  admin: SupabaseClient, userId: string | null, names: string[], output: string,
+): Promise<{ output: string; issues: number; fixed: boolean }> {
+  try {
+    if (!names.length || !output.trim()) return { output, issues: 0, fixed: false };
+    const issues = await runValidators(names, output);
+    if (!issues.length) return { output, issues: 0, fixed: false };
+    const keys = await getOrderedKeysWithAdminFallback(admin, userId, { excludeProviders: ["anthropic"] });
+    if (!keys.length) return { output, issues: issues.length, fixed: false };
+    const res = await callWithFallback(admin, keys, {
+      messages: [{ role: "user", content: buildRepairPrompt(output, issues) }],
+      temperature: 0, maxTokens: 6000, timeoutMs: 40000,
+    });
+    if (!res?.ok || !res.output?.trim()) return { output, issues: issues.length, fixed: false };
+    const after = await runValidators(names, res.output);
+    if (after.length < issues.length) {
+      console.log(`skillValidators: ${issues.length} problema(s) -> ${after.length} após correção (${names.join(",")})`);
+      return { output: res.output, issues: issues.length, fixed: true };
+    }
+    return { output, issues: issues.length, fixed: false };
+  } catch (e) {
+    console.warn("validateAndRepair error:", (e as Error).message);
+    return { output, issues: 0, fixed: false };
   }
 }
 
