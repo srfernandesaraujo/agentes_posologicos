@@ -93,6 +93,17 @@ const PALETTES: Record<SceneTheme, Palette> = {
     },
     desk: "#eef2f4", deskEdge: "#aab6bb", accent: "#14b8a6",
   },
+  hospital: {
+    hall: ["#56606b", "#5e6975"],
+    floors: {
+      dir: { base: "#d4dfe0", alt: "#c8d5d7", mode: "tile" },
+      ops: { base: "#e1ecee", alt: "#d6e3e6", mode: "tile" },
+      lib: { base: "#b79c78", alt: "#aa8f6c", mode: "wood" },
+      copa: { base: "#ece6d2", alt: "#e0dac5", mode: "tile" },
+      meet: { base: "#9cc0b8", alt: "#90b4ac", mode: "tile" },
+    },
+    desk: "#f1f5f6", deskEdge: "#b3c0c4", accent: "#ef4444",
+  },
   central: {
     hall: ["#3b4150", "#434958"],
     floors: {
@@ -376,6 +387,29 @@ function decorLaboratorio(g: G) {
   R(g, 220, 209, 40, 1, "#9ca3af");
 }
 
+function decorHospital(g: G) {
+  // Coordenação clínica: janela, quadro do caso (PICO) e cruz de saúde na parede
+  R(g, 68, 14, 34, 14, "#2a2d38"); R(g, 70, 16, 30, 10, "#cfe9f5"); R(g, 84, 16, 1, 10, "#2a2d38");
+  R(g, 22, 28, 42, 12, "#e9e5da"); R(g, 23, 29, 40, 10, "#f8fafb");
+  R(g, 26, 31, 9, 5, "#ef4444"); R(g, 41, 31, 9, 5, "#2b6cb0"); R(g, 56, 31, 5, 5, "#e5b83a");
+  R(g, 35, 33, 6, 1, "#6b7280"); R(g, 50, 33, 6, 1, "#6b7280");
+  R(g, 108, 32, 14, 14, "#f8fafb"); R(g, 113, 34, 4, 10, "#ef4444"); R(g, 110, 37, 10, 4, "#ef4444");
+  // Farmácia clínica: armário de medicamentos, leito com monitor e carrinho
+  R(g, 188, 20, 64, 4, "#8a97a0");
+  ["#5eead4", "#fca5a5", "#fde68a", "#93c5fd", "#86efac", "#c4b5fd"].forEach((c, i) => { R(g, 192 + i * 10, 14, 6, 8, c); R(g, 193 + i * 10, 12, 4, 2, "#e5e7eb"); });
+  R(g, 278, 36, 22, 32, "#e5eef0"); R(g, 280, 38, 18, 14, "#1c2a44"); R(g, 282, 44, 14, 1, "#22c55e");
+  R(g, 280, 56, 18, 10, "#f1f5f6"); R(g, 280, 64, 18, 2, "#aab6bb");
+  R(g, 178, 100, 36, 10, "#eef2f4"); R(g, 178, 110, 36, 2, "#aab6bb");
+  R(g, 182, 94, 10, 6, "#9ca3af"); R(g, 196, 92, 12, 8, "#f8fafb"); R(g, 199, 94, 6, 2, "#ef4444");
+  // Evidência: estante de diretrizes e bulas
+  R(g, 22, 134, 76, 12, "#6b4a2e");
+  for (let i = 0; i < 17; i++) R(g, 24 + i * 4, 136, 3, 9, ["#1f3a5f", "#f4f1e6", "#ef4444", "#6b7280", "#14b8a6", "#9b2c2c"][i % 6]);
+  // Discussão de caso: tela com o prontuário em checklist (as caixas se marcam na camada animada)
+  R(g, 214, 196, 60, 18, "#1c2030"); R(g, 216, 198, 56, 14, "#f8fafb"); R(g, 216, 198, 56, 3, "#ef4444");
+  for (let i = 0; i < 6; i++) { R(g, 220 + i * 8, 203, 5, 5, "#cfd8dc"); R(g, 221 + i * 8, 204, 3, 3, "#f8fafb"); }
+  R(g, 220, 209, 40, 1, "#9ca3af");
+}
+
 function decorCentral(g: G) {
   // Gerência: janela, quadro de metas e placa de "atendimento humano"
   R(g, 68, 14, 34, 14, "#2a2d38"); R(g, 70, 16, 30, 10, "#9ec5e8"); R(g, 84, 16, 1, 10, "#2a2d38");
@@ -417,7 +451,7 @@ function decorServidores(g: G) {
   for (let i = 0; i < 5; i++) R(g, 222 + i * 10, 207, 4, 3, "#334155");
 }
 
-const DECOR: Record<SceneTheme, (g: G) => void> = { studio: decorStudio, university: decorUniversity, campus: decorCampus, editora: decorEditora, executivo: decorExecutivo, loft: decorLoft, laboratorio: decorLaboratorio, central: decorCentral, servidores: decorServidores };
+const DECOR: Record<SceneTheme, (g: G) => void> = { studio: decorStudio, university: decorUniversity, campus: decorCampus, editora: decorEditora, executivo: decorExecutivo, loft: decorLoft, laboratorio: decorLaboratorio, central: decorCentral, servidores: decorServidores, hospital: decorHospital };
 
 const layerCache = new Map<SceneTheme, HTMLCanvasElement>();
 
@@ -553,6 +587,19 @@ export function drawAnimated(ctx: G, theme: SceneTheme, info: AnimInfo) {
     }
     const lit = Math.min(info.deliverables, 6);
     for (let i = 0; i < lit; i++) { R(ctx, 221 + i * 8, 204, 3, 3, "#34d399"); }
+  }
+
+  // Hospital: o monitor do leito desenha o ECG quando há trabalho na farmácia clínica; o checklist do caso ganha uma marca por entrega
+  if (theme === "hospital") {
+    if (info.working.has("ops")) {
+      for (let i = 0; i < 14; i++) {
+        const k = (i + Math.floor(info.t * 8)) % 14;
+        const y = k === 5 ? 40 : k === 6 ? 47 : k === 7 ? 42 : 44;
+        R(ctx, 282 + i, y, 1, 1, "#4ade80");
+      }
+    }
+    const lit = Math.min(info.deliverables, 6);
+    for (let i = 0; i < lit; i++) R(ctx, 221 + i * 8, 204, 3, 3, "#ef4444");
   }
 
   // Central de atendimento: as barras das filas sobem e descem, uma mensagem nova pisca no mural, os nós do fluxo acendem por entrega

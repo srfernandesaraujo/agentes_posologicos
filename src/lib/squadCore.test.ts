@@ -9,7 +9,7 @@ import {
   countTextWords, parseWordRange, wordsNote, maskSecrets, canRetryTask, MAX_TASK_ATTEMPTS,
   type SquadTemplate, type TaskLite,
 } from "../../supabase/functions/_shared/squadCore";
-import { TEMPLATE_AUTOMACAO_WHATSAPP, TEMPLATE_CONTEUDO_YOUTUBE, TEMPLATE_INFRA_LOCAL, TEMPLATE_LIVROS, TEMPLATE_PESQUISA_CLINICA, TEMPLATE_SECRETARIADO, TEMPLATE_VIBE_CODING, getTemplate, listTemplates } from "../../supabase/functions/_shared/squadTemplates";
+import { TEMPLATE_APOIO_DECISAO_CLINICA, TEMPLATE_AUTOMACAO_WHATSAPP, TEMPLATE_CONTEUDO_YOUTUBE, TEMPLATE_INFRA_LOCAL, TEMPLATE_LIVROS, TEMPLATE_PESQUISA_CLINICA, TEMPLATE_SECRETARIADO, TEMPLATE_VIBE_CODING, getTemplate, listTemplates } from "../../supabase/functions/_shared/squadTemplates";
 
 describe("planTasks", () => {
   it("gera um pipeline sequencial a partir do template de Conteúdo", () => {
@@ -842,5 +842,47 @@ describe("novas tentativas de etapa", () => {
     expect(canRetryTask(2)).toBe(true);
     expect(canRetryTask(3)).toBe(false);
     expect(canRetryTask(7)).toBe(false);
+  });
+});
+
+describe("template de Apoio à Decisão Clínica", () => {
+  const T = TEMPLATE_APOIO_DECISAO_CLINICA;
+  const tasks = planTasks(T);
+  it("é missão com dados de saúde anonimizados, no hospital", () => {
+    expect(T.kind).toBe("mission");
+    expect(T.sensitivity).toBe("dados_saude");
+    expect(T.environment).toBe("hospital-clinica");
+    expect(getTemplate("apoio-decisao-clinica")).toBe(T);
+  });
+  it("evidência, farmacologia e segurança rodam juntas; o parecer espera as três; ajustes em paralelo e o parecer ajustado por último", () => {
+    expect(tasks.map((x) => x.title)).toEqual([
+      "Estruturação do caso", "Evidência disponível", "Análise farmacológica", "Segurança do paciente", "Parecer de apoio",
+      "Parecer de revisão", "Ajustes da evidência", "Ajustes da farmacologia", "Ajustes da segurança", "Ajustes do parecer", "Entrega final",
+    ]);
+    expect(tasks.map((x) => x.dependsOnPositions)).toEqual([[], [0], [0], [0], [1, 2, 3], [4], [5], [5], [5], [6, 7, 8], [9]]);
+  });
+  it("todos os agentes têm as regras clínicas: sem diagnóstico, sem prescrição, sem dose de memória", () => {
+    for (const a of T.agents) {
+      expect(a.systemPrompt, a.name).toContain("NÃO diagnostica, NÃO prescreve e NÃO decide");
+      expect(a.systemPrompt, a.name).toContain("[CONFERIR com protocolo local]");
+      expect(a.systemPrompt, a.name).toContain("Nunca dê dose de memória");
+      expect(a.systemPrompt, a.name).toContain("PRIMEIRO bloco");
+    }
+    expect(tasks[10].instructions).toContain("APOIO À DECISÃO");
+  });
+  it("a Nina confere fonte, dose, conta, urgência no topo e coerência com o parecer", () => {
+    const nina = T.agents.find((a) => a.slug === "revisora")!;
+    expect(nina.systemPrompt).toContain("tem fonte que o dono forneceu");
+    expect(nina.systemPrompt).toContain("diagnostica, prescreve ou ordena conduta");
+    expect(nina.systemPrompt).toContain("NO PRIMEIRO bloco do parecer");
+    expect(nina.systemPrompt).toContain("bate com o que Lia, Davi e Caio entregaram");
+  });
+  it("o público (profissional ou estudante) é obrigatório e a Bia adapta a linguagem sem mudar o conteúdo", () => {
+    expect(T.formFields.find((f) => f.key === "publico")).toMatchObject({ required: true, type: "select" });
+    expect(T.agents.find((a) => a.slug === "parecer")!.systemPrompt).toContain("Estudante");
+    expect(tasks[4].instructions).toContain("sem mudar o conteúdo clínico");
+  });
+  it("só os campos essenciais são obrigatórios", () => {
+    expect(T.formFields.filter((f) => f.required).map((f) => f.key)).toEqual(["caso", "pergunta", "publico"]);
   });
 });

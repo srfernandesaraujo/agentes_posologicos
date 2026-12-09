@@ -123,6 +123,7 @@ const ACCESSORIES: Record<string, Accessory> = {
   literatura: "glasses", metodologia: "glasses", etica: "headset", "redacao-cientifica": "headphones",
   fluxos: "headset", mensagens: "headphones", integracoes: "glasses", "testes-cenario": "glasses",
   servidor: "headphones", "rede-seguranca": "headset", backup: "glasses",
+  evidencia: "glasses", farmacologia: "glasses", seguranca: "headset", parecer: "headphones",
 };
 /** Cada função tem um traço visual próprio, para reconhecer quem é quem de relance. */
 export function accessoryFor(slug?: string): Accessory {
@@ -243,7 +244,7 @@ export function eventToCommands(ev: EventLite, agents: OfficeAgent[]): Command[]
 }
 
 /** Qual ambiente temático desenhar para o `environment` salvo no squad (cai no estúdio se desconhecido). */
-export type SceneTheme = "studio" | "university" | "campus" | "editora" | "executivo" | "loft" | "laboratorio" | "central" | "servidores";
+export type SceneTheme = "studio" | "university" | "campus" | "editora" | "executivo" | "loft" | "laboratorio" | "central" | "servidores" | "hospital";
 export function themeForEnvironment(env: string | null | undefined): SceneTheme {
   if (env === "faculdade") return "university";
   if (env === "campus") return "campus";
@@ -253,6 +254,7 @@ export function themeForEnvironment(env: string | null | undefined): SceneTheme 
   if (env === "laboratorio-pesquisa") return "laboratorio";
   if (env === "central-atendimento") return "central";
   if (env === "sala-servidores") return "servidores";
+  if (env === "hospital-clinica") return "hospital";
   return "studio";
 }
 
@@ -266,4 +268,5 @@ export const ROOM_LABELS: Record<SceneTheme, Record<RoomId, string>> = {
   laboratorio: { dir: "COORDENAÇÃO", ops: "BANCADAS", lib: "LITERATURA", copa: "COPA", meet: "COMITÊ DE ÉTICA" },
   central: { dir: "GERÊNCIA", ops: "ATENDIMENTO", lib: "BASE DE CONHECIMENTO", copa: "COPA", meet: "SALA DE QUALIDADE" },
   servidores: { dir: "ARQUITETURA", ops: "RACKS E REDE", lib: "BACKUP", copa: "COPA", meet: "SALA DE INCIDENTES" },
+  hospital: { dir: "COORDENAÇÃO CLÍNICA", ops: "FARMÁCIA CLÍNICA", lib: "EVIDÊNCIA", copa: "COPA", meet: "DISCUSSÃO DE CASO" },
 };

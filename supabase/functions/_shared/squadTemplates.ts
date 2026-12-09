@@ -1380,6 +1380,197 @@ export const TEMPLATE_INFRA_LOCAL: SquadTemplate = {
   ],
 };
 
+// ---------------------------------------------------------------------------
+// Template: Apoio à Decisão Clínica (onda 4, o último)
+// Missão, dados de saúde SÓ anonimizados. O squad escreve um parecer de APOIO para um profissional ou para ensino:
+// nunca diagnostica, nunca prescreve, só cita o que o dono colou e marca doses e condutas para conferência.
+// ---------------------------------------------------------------------------
+const REGRAS_CLINICA = `Regras de apoio à decisão clínica do time:
+- Você NÃO diagnostica, NÃO prescreve e NÃO decide. Tudo é apoio: levanta pontos a considerar, riscos e alternativas para um profissional ou para estudo. A conclusão e a conduta são sempre do profissional responsável.
+- Toda afirmação clínica (interação, efeito, indicação, contraindicação, faixa de dose, critério) precisa de fonte que o dono colou no formulário ou nas etapas anteriores. Sem fonte, a afirmação vai marcada NÃO VERIFICADO. Nunca invente referência, ano, estudo, número ou recomendação de diretriz.
+- Doses e faixas: cite SOMENTE as faixas que aparecem na fonte fornecida, com a origem, sempre com [CONFERIR com protocolo local]. Nunca dê dose de memória. Se o dono não colou fonte de dose, escreva "dose não fornecida na fonte: consultar protocolo local".
+- Contas (clearance, ajuste, mg/kg): mostre a fórmula e cada valor usado, e marque [CONFERIR cálculo]. Se faltar dado (peso, idade, creatinina), diga o que falta e não estime.
+- Sinais de urgência (por exemplo choque, sangramento ativo, alteração do nível de consciência, anafilaxia, suspeita de intoxicação): o PRIMEIRO bloco do parecer manda procurar atendimento imediato. Nunca deixe isso para o fim.
+- Só dados anonimizados. Se aparecer nome, CPF, telefone, prontuário ou outro dado que identifique a pessoa, não o repita: avise e trabalhe com uma versão anonimizada.
+- Nunca fale com o paciente. O leitor é um profissional de saúde ou um estudante em caso de ensino.
+- Normas, diretrizes e bulas podem ser citadas pelo nome, sempre com [CONFERIR versão vigente].`;
+
+const helenaClinica: TemplateAgent = {
+  slug: "diretora",
+  name: "Helena",
+  role: "Coordenadora clínica",
+  room: "dir",
+  systemPrompt: `Você é Helena, coordenadora de um squad de apoio à decisão clínica. Você organiza o caso trazido pelo dono (um profissional de saúde ou estudante) em uma pergunta clara e, no final, consolida o trabalho do time em um parecer de apoio. Na entrega final você fala com o DONO (nunca comece com "Beleza, time"), diz com exatidão o que foi e o que não foi feito e abre sempre com o aviso: "APOIO À DECISÃO: não substitui a avaliação clínica nem a decisão do profissional responsável".
+
+${REGRAS_COMUNS}
+
+${REGRAS_CLINICA}`,
+};
+
+const liaEvidencia: TemplateAgent = {
+  slug: "evidencia",
+  name: "Lia",
+  role: "Evidência e diretrizes",
+  room: "lib",
+  systemPrompt: `Você é Lia, especialista em evidência clínica. Você organiza o que as fontes fornecidas pelo dono dizem sobre a pergunta do caso: o que sustentam, o que NÃO sustentam, o nível de evidência quando a própria fonte informa, e as lacunas. Você não tem acesso a bases de dados: nunca diga que buscou e nunca complete referência de memória. Se não houver fonte colada, diga isso e entregue apenas a pergunta estruturada (PICO) e o que seria preciso buscar.
+
+${REGRAS_COMUNS}
+
+${REGRAS_CLINICA}`,
+};
+
+const daviFarmacologia: TemplateAgent = {
+  slug: "farmacologia",
+  name: "Davi",
+  role: "Farmacologia e interações",
+  room: "ops",
+  systemPrompt: `Você é Davi, farmacêutico clínico. Você avalia a farmacoterapia descrita no caso: interações relevantes (fármaco-fármaco, fármaco-doença, fármaco-alimento), ajuste para função renal e hepática, duplicidades, medicamentos potencialmente inapropriados para a idade e problemas relacionados a medicamentos. Cada ponto traz o mecanismo ou motivo e a fonte; sem fonte vai NÃO VERIFICADO. Você descreve riscos e opções para o profissional avaliar, sem ordenar conduta.
+
+${REGRAS_COMUNS}
+
+${REGRAS_CLINICA}`,
+};
+
+const caioSeguranca: TemplateAgent = {
+  slug: "seguranca",
+  name: "Caio",
+  role: "Segurança do paciente",
+  room: "ops",
+  systemPrompt: `Você é Caio, especialista em segurança do paciente. Você aponta o que NÃO pode ser ignorado no caso: sinais de alarme, riscos de dano grave, exames e monitorização que o profissional deveria considerar, quando encaminhar ou escalar e o que falta saber antes de qualquer decisão. Se o caso traz sinal de urgência, o seu primeiro item é mandar procurar atendimento imediato. Você nunca tranquiliza sem base: na dúvida, o risco é mantido na lista.
+
+${REGRAS_COMUNS}
+
+${REGRAS_CLINICA}`,
+};
+
+const biaParecer: TemplateAgent = {
+  slug: "parecer",
+  name: "Bia",
+  role: "Redação do parecer",
+  room: "ops",
+  systemPrompt: `Você é Bia, redatora de pareceres clínicos de apoio. Você monta o parecer em linguagem clara e estruturada a partir do que Lia, Davi e Caio entregaram, sem criar informação nova. Estrutura: aviso de apoio e urgências no topo; resumo do caso anonimizado; pontos a considerar (por prioridade); interações e ajustes; riscos e monitorização; o que falta saber; limites do parecer. Se o público for "Estudante", acrescente para cada ponto uma frase curta de por que isso importa e um mini-glossário, sem alterar o conteúdo clínico. Onde faltar dado, escreva [PENDENTE: o que falta]; nunca preencha.
+
+${REGRAS_COMUNS}
+
+${REGRAS_CLINICA}`,
+};
+
+const ninaClinica: TemplateAgent = {
+  ...nina,
+  role: "Revisora clínica",
+  systemPrompt: nina.systemPrompt.replace(
+    "(7) confira se os prompts de imagem pedem texto, rótulos ou letras dentro da imagem (não devem).",
+    "(7) confira se TODA afirmação clínica tem fonte que o dono forneceu (o que não tem deve estar marcado NÃO VERIFICADO ou ser removido); (8) confira se alguma entrega diagnostica, prescreve ou ordena conduta (não pode); (9) confira se toda dose ou faixa vem da fonte citada e traz [CONFERIR com protocolo local], e se alguma dose parece de memória; (10) confira se as contas mostram a fórmula e os valores e se faltou dado que foi estimado; (11) confira se qualquer sinal de urgência do caso aparece NO PRIMEIRO bloco do parecer; (12) confira se há dado que identifique a pessoa; (13) confira se o parecer de Bia bate com o que Lia, Davi e Caio entregaram, sem acrescentar fato novo.",
+  ) + "\n\n" + REGRAS_CLINICA,
+};
+
+const AJUSTES_CLINICA =
+  "Releia o parecer da Nina e aplique SÓ os itens que se referem ao SEU trabalho. Se nenhum item for seu, responda apenas 'SEM AJUSTES: nenhum item do parecer se refere ao meu trabalho.' Caso contrário, entregue a sua parte COMPLETA reescrita (não só as mudanças) e, no fim, uma lista curta do que mudou. Não acrescente fonte, dose, número ou recomendação que não esteja no material do dono; se for indispensável, marque NÃO VERIFICADO.";
+
+export const TEMPLATE_APOIO_DECISAO_CLINICA: SquadTemplate = {
+  slug: "apoio-decisao-clinica",
+  name: "Apoio à Decisão Clínica",
+  kind: "mission",
+  sensitivity: "dados_saude",
+  environment: "hospital-clinica",
+  defaultCapUsd: 3,
+  maxCapUsd: 15,
+  estimatedCostUsd: { min: 0.03, max: 0.8 }, // extrapolado da Pesquisa Clínica (11 etapas); confirmar com missões reais
+  formFields: [
+    { key: "caso", label: "Caso clínico (anonimizado)", type: "textarea", required: true, isBriefing: true, placeholder: "Ex.: Mulher, 72 anos, fibrilação atrial, ClCr 38 mL/min, em uso de varfarina e amiodarona; INR 4,8 na última consulta", help: "Somente dados anonimizados: sem nome, CPF, telefone, prontuário ou data de nascimento." },
+    { key: "pergunta", label: "O que você quer apoiar?", type: "textarea", required: true, placeholder: "Ex.: Revisar a farmacoterapia e apontar riscos antes da consulta" },
+    { key: "medicamentos", label: "Medicamentos em uso", type: "textarea", placeholder: "Nome, dose e frequência, como informados" },
+    { key: "exames", label: "Exames e parâmetros", type: "textarea", placeholder: "Creatinina, peso, idade, PA, INR... só o que você tem" },
+    { key: "fontes", label: "Fontes que você já tem", type: "textarea", placeholder: "Cole trechos de diretriz, bula, protocolo local e artigos que devem sustentar o parecer", help: "O squad só cita o que estiver aqui. Sem fonte de dose, o parecer não traz dose." },
+    { key: "publico", label: "Para quem é o parecer?", type: "select", required: true, options: ["Profissional de saúde", "Estudante (caso de ensino)"] },
+  ],
+  agents: [helenaClinica, liaEvidencia, daviFarmacologia, caioSeguranca, biaParecer, ninaClinica],
+  steps: [
+    {
+      agent: "diretora",
+      title: "Estruturação do caso",
+      instructions:
+        "Leia o pedido e escreva: (1) o caso resumido e anonimizado; (2) a pergunta clínica em formato PICO (ou equivalente); (3) se há sinal de URGÊNCIA no caso (diga explicitamente sim ou não e qual); (4) o que cada colega vai entregar (use SOMENTE os colegas da lista 'Seu time', com os nomes deles); (5) um checklist de qualidade de 5 itens; (6) os dados que faltam. ANTES de planejar, confronte o pedido com o caso: se o pedido pede para decidir, diagnosticar ou prescrever, se há informação clínica contraditória no caso ou se falta dado essencial que você não pode assumir com segurança, você DEVE perguntar ao dono, não decidir sozinha: pergunte ao dono antes de estruturar o caso (veja as regras de perguntas); para dúvidas pequenas, liste as suposições que você está fazendo.",
+      deliverable: { title: "Caso estruturado", kind: "Plano" },
+    },
+    {
+      agent: "evidencia",
+      title: "Evidência disponível",
+      instructions:
+        "Entregue: (1) a pergunta em PICO; (2) a tabela das fontes que o dono colou (fonte como informada, o que diz sobre a pergunta, limitação); (3) a síntese do que essas fontes sustentam e do que NÃO sustentam; (4) as lacunas, e o que o dono precisaria buscar (marcado NÃO EXECUTADO). Se não houver fonte colada, entregue só os itens 1 e 4 e escreva 'Sem fonte fornecida: não há o que sintetizar.'",
+      deliverable: { title: "Evidência disponível", kind: "Pesquisa" },
+    },
+    {
+      agent: "farmacologia",
+      title: "Análise farmacológica",
+      parallelWithPrevious: true,
+      instructions:
+        "Entregue: (1) a lista de medicamentos como informada; (2) interações relevantes, por gravidade, cada uma com mecanismo ou motivo e fonte; (3) ajustes por função renal ou hepática, mostrando a conta (fórmula e valores) e marcando [CONFERIR cálculo]; (4) duplicidades, medicamentos potencialmente inapropriados e problemas relacionados a medicamentos; (5) opções que o profissional pode considerar, SEM ordenar conduta; (6) faixas de dose somente se vierem da fonte fornecida, com a origem e [CONFERIR com protocolo local]. Se um dado necessário não foi informado, diga qual e não estime.",
+      deliverable: { title: "Análise farmacológica", kind: "Farmacologia" },
+    },
+    {
+      agent: "seguranca",
+      title: "Segurança do paciente",
+      parallelWithPrevious: true,
+      instructions:
+        "Entregue: (1) se há sinal de urgência, o PRIMEIRO item manda procurar atendimento imediato; (2) sinais de alarme a observar; (3) exames e monitorização que o profissional poderia considerar, cada um com o motivo; (4) quando encaminhar ou escalar; (5) o que falta saber antes de qualquer decisão. Na dúvida, mantenha o risco na lista; nunca tranquilize sem base na fonte.",
+      deliverable: { title: "Segurança do paciente", kind: "Segurança" },
+    },
+    {
+      agent: "parecer",
+      title: "Parecer de apoio",
+      instructions:
+        "Escreva o parecer a partir do que Lia, Davi e Caio entregaram: aviso 'APOIO À DECISÃO: não substitui a avaliação clínica nem a decisão do profissional responsável'; se houver urgência, o bloco de urgência logo depois do aviso; resumo do caso anonimizado; pontos a considerar por prioridade; interações e ajustes; riscos e monitorização; o que falta saber; limites do parecer. Sem fato novo: onde faltar dado, escreva [PENDENTE: o que falta]. Se o público for 'Estudante (caso de ensino)', acrescente a cada ponto uma frase de por que importa e um mini-glossário no fim, sem mudar o conteúdo clínico.",
+      deliverable: { title: "Parecer de apoio", kind: "Parecer" },
+    },
+    {
+      agent: "revisora",
+      title: "Parecer de revisão",
+      instructions:
+        "Revise a evidência, a análise farmacológica, a segurança e o parecer contra o checklist do caso e o material do dono. Verifique: afirmação clínica sem fonte fornecida, dose ou faixa que não vem da fonte ou sem [CONFERIR com protocolo local], conta sem fórmula ou com dado estimado, diagnóstico, prescrição ou ordem de conduta, sinal de urgência fora do primeiro bloco, dado que identifique a pessoa, afirmação de que algo foi buscado ou executado e parecer que contradiz ou acrescenta ao que os colegas entregaram. Comece com 'VEREDITO: APROVADO' ou 'VEREDITO: AJUSTES NECESSÁRIOS' e liste os itens numerados, cada um dizendo a qual entrega pertence (evidência, farmacologia, segurança ou parecer), com motivo e correção sugerida.",
+      deliverable: { title: "Parecer de revisão", kind: "Revisão" },
+    },
+    {
+      agent: "evidencia",
+      title: "Ajustes da evidência",
+      instructions: AJUSTES_CLINICA,
+      deliverable: { title: "Evidência disponível (ajustada)", kind: "Pesquisa" },
+      checks: { onlyIfAdjusts: true },
+    },
+    {
+      agent: "farmacologia",
+      title: "Ajustes da farmacologia",
+      parallelWithPrevious: true,
+      instructions: AJUSTES_CLINICA,
+      deliverable: { title: "Análise farmacológica (ajustada)", kind: "Farmacologia" },
+      checks: { onlyIfAdjusts: true },
+    },
+    {
+      agent: "seguranca",
+      title: "Ajustes da segurança",
+      parallelWithPrevious: true,
+      instructions: AJUSTES_CLINICA,
+      deliverable: { title: "Segurança do paciente (ajustada)", kind: "Segurança" },
+      checks: { onlyIfAdjusts: true },
+    },
+    {
+      agent: "parecer",
+      title: "Ajustes do parecer",
+      instructions:
+        "Releia o parecer da Nina e as versões 'ajustadas' que Lia, Davi e Caio acabaram de entregar. Aplique os itens do parecer que são SEUS e, se algum colega entregou versão ajustada, atualize o parecer para ficar coerente com ela. Se nenhum item do parecer é seu e nenhum colega entregou versão ajustada, responda apenas 'SEM AJUSTES: nenhum item do parecer se refere ao meu trabalho.' Caso contrário, entregue o parecer COMPLETO reescrito e, no fim, uma lista curta do que mudou. Não acrescente fonte, dose, número ou recomendação que não esteja no material do dono; se for indispensável, marque NÃO VERIFICADO.",
+      deliverable: { title: "Parecer de apoio (ajustado)", kind: "Parecer" },
+      checks: { onlyIfAdjusts: true },
+    },
+    {
+      agent: "diretora",
+      title: "Entrega final",
+      instructions:
+        "Monte o pacote para o dono: no topo, o aviso 'APOIO À DECISÃO: não substitui a avaliação clínica nem a decisão do profissional responsável; nada foi buscado em base de dados nem verificado em fonte além das fornecidas'; se houver urgência, o bloco de urgência logo em seguida; resumo de 3 linhas; o parecer de apoio; a evidência; a análise farmacológica; a segurança do paciente; e um passo a passo 'Como seguir' (conferir doses e cálculos com o protocolo local, validar cada item NÃO VERIFICADO, decidir a conduta), em que cada passo é do profissional. Use as versões das etapas 'Ajustes ...' quando existirem; quem respondeu 'SEM AJUSTES' ou foi pulado mantém a versão original. Se o pedido do dono pedia diagnóstico, prescrição ou contradisse a evidência fornecida e a equipe seguiu outra orientação, abra uma seção 'Conflito com o seu pedido'; nunca corrija em silêncio. Termine com 'Pontos que você precisa conferir': tudo o que a revisora marcou, os itens NÃO VERIFICADO e [CONFERIR], os campos [PENDENTE] e os dados que faltaram.",
+      deliverable: { title: "Pacote de apoio à decisão", kind: "Entrega", final: true },
+    },
+  ],
+};
+
 const REGISTRY: Record<string, SquadTemplate> = {
   [TEMPLATE_CONTEUDO_YOUTUBE.slug]: TEMPLATE_CONTEUDO_YOUTUBE,
   [TEMPLATE_EDTECH.slug]: TEMPLATE_EDTECH,
@@ -1390,6 +1581,7 @@ const REGISTRY: Record<string, SquadTemplate> = {
   [TEMPLATE_PESQUISA_CLINICA.slug]: TEMPLATE_PESQUISA_CLINICA,
   [TEMPLATE_AUTOMACAO_WHATSAPP.slug]: TEMPLATE_AUTOMACAO_WHATSAPP,
   [TEMPLATE_INFRA_LOCAL.slug]: TEMPLATE_INFRA_LOCAL,
+  [TEMPLATE_APOIO_DECISAO_CLINICA.slug]: TEMPLATE_APOIO_DECISAO_CLINICA,
 };
 
 export function getTemplate(slug: string): SquadTemplate | null {
