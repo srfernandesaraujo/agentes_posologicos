@@ -66,6 +66,8 @@ const OSCEJoin = lazyPage(() => import("./pages/OSCEJoin"));
 const OSCESessionTeacher = lazyPage(() => import("./pages/OSCESessionTeacher"));
 const OSCESessionStudent = lazyPage(() => import("./pages/OSCESessionStudent"));
 const MeetingInvite = lazyPage(() => import("./pages/MeetingInvite"));
+const SquadInvite = lazyPage(() => import("./pages/SquadInvite"));
+const SquadShared = lazyPage(() => import("./pages/SquadShared"));
 const MeetingGuest = lazyPage(() => import("./pages/MeetingGuest"));
 import { CookieConsent } from "./components/cookies/CookieConsent";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -107,6 +109,7 @@ const App = () => (
             <Route path="/briefing/:id" element={<Dark><Briefing /></Dark>} />
             {/* Reunião Viva: convidado entra pelo link (a página pede login e volta) */}
             <Route path="/reuniao-viva/convite/:token" element={<Dark><MeetingInvite /></Dark>} />
+            <Route path="/squads/convite/:token" element={<Dark><SquadInvite /></Dark>} />
             <Route element={
               <ProtectedRoute>
                 <AppLayout />
@@ -138,6 +141,7 @@ const App = () => (
               <Route path="/documentacao" element={<Documentation />} />
               <Route path="/fluxos" element={<Flows />} />
               <Route path="/squads" element={<Squads />} />
+              <Route path="/squads/compartilhado/:squadId" element={<SquadShared />} />
               <Route path="/squads/:squadId" element={<SquadDetail />} />
               <Route path="/fluxos/:flowId" element={<FlowEditor />} />
               <Route path="/reunioes" element={<Meetings />} />

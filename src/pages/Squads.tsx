@@ -12,6 +12,7 @@ import { useNewUI } from "@/contexts/NewUIContext";
 import { useTeamPulse } from "@/hooks/useTeamPulse";
 import { useSquadsOverview } from "@/hooks/useSquadsOverview";
 import { SquadsOfficeV2 } from "@/components/squads/SquadsOfficeV2";
+import { TEAM_ROLE_LABEL, useSharedSquads } from "@/hooks/useSquadTeam";
 
 const SENSITIVITY_LABEL: Record<SquadTemplateInfo["sensitivity"], string | null> = {
   normal: null,
@@ -29,6 +30,7 @@ export default function Squads() {
   const { enabled: newUI } = useNewUI();
   const { data: pulse } = useTeamPulse();
   const { data: overview } = useSquadsOverview();
+  const { data: shared = [] } = useSharedSquads();
 
   const templateBySlug = new Map(templates.map((t) => [t.slug, t]));
 
@@ -153,6 +155,20 @@ export default function Squads() {
         </DialogContent>
       </Dialog>
     </div>
+    {shared.length > 0 && (
+      <section aria-label="Squads compartilhados comigo" className="mx-auto max-w-5xl space-y-3 px-4 pb-8 md:px-8">
+        <h2 className="text-lg font-semibold">Compartilhados comigo</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {shared.map((s) => (
+            <button key={s.id} type="button" onClick={() => navigate(`/squads/compartilhado/${s.id}`)}
+              className="rounded-lg border border-white/10 bg-white/5 p-4 text-left transition-colors hover:border-white/30">
+              <div className="font-semibold">{s.name}</div>
+              <div className="mt-1 text-xs text-white/50">De {s.ownerName} · {TEAM_ROLE_LABEL[s.role]}</div>
+            </button>
+          ))}
+        </div>
+      </section>
+    )}
     </>
   );
 }

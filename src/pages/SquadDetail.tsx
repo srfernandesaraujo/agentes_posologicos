@@ -13,6 +13,7 @@ import { CostCapField, fmtUsd } from "@/components/squads/CostCapField";
 import { MissionPanel, MISSION_STATUS } from "@/components/squads/MissionPanel";
 import { SchedulePanel } from "@/components/squads/SchedulePanel";
 import { SquadChat } from "@/components/squads/SquadChat";
+import { TeamPanel } from "@/components/squads/TeamPanel";
 import { useOpenQuestions } from "@/hooks/useSquadChat";
 import { useNewUI } from "@/contexts/NewUIContext";
 
@@ -196,6 +197,7 @@ export default function SquadDetail() {
               </div>
             ))}
           </div>
+          <TeamPanel squad={squad} />
         </TabsContent>
       </Tabs>
     </div>
