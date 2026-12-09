@@ -1035,6 +1035,12 @@ Deno.serve(async (req) => {
           if (s?.pmid && !refMap.has(String(s.pmid))) refMap.set(String(s.pmid), { pmid: String(s.pmid), title: String(s.title || ""), journal: String(s.journal || ""), year: String(s.year || "") });
         }
         const references = [...refMap.values()];
+        // Convidados humanos que entraram na reunião (nome e papel; nada além disso vai para a ata).
+        const { data: guestRows } = await admin.from("squad_meeting_members").select("display_name, role").eq("meeting_id", meeting.id).order("joined_at");
+        const guests = ((guestRows || []) as any[]).map((g) => ({
+          name: String(g.display_name || "Convidado").replace(/\s+/g, " ").trim().slice(0, 80) || "Convidado",
+          role: g.role === "observer" ? "Convidado, observador" : "Convidado, participante",
+        }));
         const { data: fileRows } = await admin.from("squad_meeting_files").select("name, kind, rows, cols, pages").eq("meeting_id", meeting.id).order("created_at");
         const files = ((fileRows || []) as any[]).map((f) => ({ name: String(f.name), detail: f.kind === "sheet" ? `planilha com ${f.rows} linhas e ${f.cols} colunas` : `documento${f.pages ? ` de ${f.pages} páginas` : ""}` }));
 
@@ -1047,7 +1053,7 @@ Deno.serve(async (req) => {
           const { keys } = await checkBudgetAndKeys(squad);
           const prompt = buildMinutesDocPrompt({
             title: meeting.title, agenda, transcript: transcriptBlock(lines, 250, 1400), draft,
-            participants: ["Anfitrião (dono do squad)", ...partAgents.map((a) => `${a.name} (${a.role})`)].join("\n"),
+            participants: ["Anfitrião (dono do squad)", ...guests.map((g) => `${g.name} (${g.role})`), ...partAgents.map((a) => `${a.name} (${a.role})`)].join("\n"),
             sources: references.map((r) => `PMID ${r.pmid}: ${r.title} (${r.journal}, ${r.year})`).join("\n"),
             files: files.map((f) => `${f.name}: ${f.detail}`).join("\n"),
           });
@@ -1069,7 +1075,7 @@ Deno.serve(async (req) => {
         const doc = composeMinutesDoc(content, {
           title: meeting.title, startedAt: meeting.created_at, endedAt: new Date().toISOString(),
           moderator: moderator ? { name: moderator.name, role: moderator.role } : null,
-          participants: partAgents.map((a) => ({ name: a.name, role: a.role })), references, files, agenda, draft,
+          participants: [...guests, ...partAgents.map((a) => ({ name: a.name, role: a.role }))], references, files, agenda, draft,
         });
         const markdown = renderMinutesMarkdown(doc);
         await insert({
