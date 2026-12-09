@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCarrossel, checkSoap, checkVancouver, extractPmids, pmidsMissing, buildRepairPrompt } from "../../supabase/functions/_shared/skillValidators";
+import { checkAspasFieis, checkCarrossel, checkSoap, checkVancouver, extractPmids, pmidsMissing, buildRepairPrompt } from "../../supabase/functions/_shared/skillValidators";
 
 describe("skillValidators", () => {
   it("SOAP completo passa, incompleto aponta a seção que falta", () => {
@@ -32,5 +32,15 @@ describe("skillValidators", () => {
 
   it("prompt de correção lista os problemas", () => {
     expect(buildRepairPrompt("rascunho", [{ validator: "soap", message: "Falta P" }])).toContain("- Falta P");
+  });
+
+  it("aspas fiéis: fala inventada é apontada, fala do usuário passa", () => {
+    const user = "Paciente relata: sinto tontura quando levanto da cama. Esquece a metformina.";
+    const ok = 'Queixa: "Sinto tontura quando levanto da cama."';
+    const bad = 'Queixa principal: "Sinto tontura quando me levanto rápido demais."';
+    expect(checkAspasFieis(ok, { userText: user })).toEqual([]);
+    expect(checkAspasFieis(bad, { userText: user })).toHaveLength(1);
+    expect(checkAspasFieis(bad)).toEqual([]); // sem texto do usuário, não confere
+    expect(checkAspasFieis('Termo "curto" ok', { userText: user })).toEqual([]); // trechos curtos não contam
   });
 });

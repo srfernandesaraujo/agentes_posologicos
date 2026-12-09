@@ -167,11 +167,12 @@ ${toolsBlock}` : ""}`;
  * só troca o texto se a versão corrigida tiver menos problemas. Falha sempre devolve o original.
  */
 export async function validateAndRepair(
-  admin: SupabaseClient, userId: string | null, names: string[], output: string,
+  admin: SupabaseClient, userId: string | null, names: string[], output: string, userText?: string,
 ): Promise<{ output: string; issues: number; fixed: boolean }> {
   try {
     if (!names.length || !output.trim()) return { output, issues: 0, fixed: false };
-    const issues = await runValidators(names, output);
+    const ctx = { userText };
+    const issues = await runValidators(names, output, ctx);
     if (!issues.length) return { output, issues: 0, fixed: false };
     const keys = await getOrderedKeysWithAdminFallback(admin, userId, { excludeProviders: ["anthropic"] });
     if (!keys.length) return { output, issues: issues.length, fixed: false };
@@ -180,7 +181,7 @@ export async function validateAndRepair(
       temperature: 0, maxTokens: 6000, timeoutMs: 40000,
     });
     if (!res?.ok || !res.output?.trim()) return { output, issues: issues.length, fixed: false };
-    const after = await runValidators(names, res.output);
+    const after = await runValidators(names, res.output, ctx);
     if (after.length < issues.length) {
       console.log(`skillValidators: ${issues.length} problema(s) -> ${after.length} após correção (${names.join(",")})`);
       return { output: res.output, issues: issues.length, fixed: true };

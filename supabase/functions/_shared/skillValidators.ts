@@ -5,8 +5,10 @@ export interface ValidatorIssue { validator: string; message: string }
 export interface SkillValidator {
   label: string;
   /** Pode ser assíncrono (consulta ao PubMed). Deve devolver [] quando a resposta não se aplica ao validador. */
-  check: (text: string) => Promise<ValidatorIssue[]> | ValidatorIssue[];
+  check: (text: string, ctx?: ValidatorContext) => Promise<ValidatorIssue[]> | ValidatorIssue[];
 }
+/** Contexto opcional: tudo o que o usuário escreveu na conversa (pedido atual + mensagens anteriores dele). */
+export interface ValidatorContext { userText?: string }
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -86,19 +88,36 @@ export async function checkPmidsExist(text: string): Promise<ValidatorIssue[]> {
   } catch { return []; }
 }
 
+// ---- Aspas fiéis: trecho entre aspas na resposta só pode ser fala que o usuário escreveu ----
+const squash = (s: string) => norm(s).replace(/[^a-z0-9]+/g, " ").trim();
+export function checkAspasFieis(text: string, ctx?: ValidatorContext): ValidatorIssue[] {
+  if (ctx?.userText === undefined) return []; // sem o texto do usuário não há o que conferir
+  const user = squash(ctx.userText);
+  const out: ValidatorIssue[] = [];
+  const seen = new Set<string>();
+  for (const m of text.matchAll(/["“]([^"“”\n]{20,300})["”]/g)) {
+    const q = squash(m[1]);
+    if (!q || seen.has(q)) continue;
+    seen.add(q);
+    if (!user.includes(q)) out.push({ validator: "aspas_fiel", message: `A frase entre aspas "${m[1].trim().slice(0, 80)}" não foi escrita pelo usuário. Remova as aspas e resuma com suas palavras, ou retire a frase.` });
+  }
+  return out;
+}
+
 export const SKILL_VALIDATORS: Record<string, SkillValidator> = {
   soap: { label: "Seções do SOAP", check: checkSoap },
   carrossel: { label: "Formato do carrossel", check: checkCarrossel },
   vancouver: { label: "Formato Vancouver", check: checkVancouver },
+  aspas_fiel: { label: "Aspas só para fala do usuário", check: checkAspasFieis },
   pmid_existe: { label: "PMIDs existem no PubMed", check: checkPmidsExist },
 };
 
-export async function runValidators(names: string[], text: string): Promise<ValidatorIssue[]> {
+export async function runValidators(names: string[], text: string, ctx?: ValidatorContext): Promise<ValidatorIssue[]> {
   const all: ValidatorIssue[] = [];
   for (const n of names) {
     const v = SKILL_VALIDATORS[n];
     if (!v) continue;
-    try { all.push(...await v.check(text)); } catch { /* validador nunca derruba a resposta */ }
+    try { all.push(...await v.check(text, ctx)); } catch { /* validador nunca derruba a resposta */ }
   }
   return all;
 }

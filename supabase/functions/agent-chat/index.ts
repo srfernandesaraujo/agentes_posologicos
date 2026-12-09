@@ -6869,7 +6869,8 @@ Deno.serve(async (req) => {
     const successResponse = async (output: string, usageMeta?: { provider: string; model: string; tokensInput: number; tokensOutput: number; promptType?: string }) => {
       if (skillOut.validators.length) {
         try {
-          const v = await validateAndRepair(createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), userId || null, skillOut.validators, output);
+          const v = await validateAndRepair(createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), userId || null, skillOut.validators, output,
+            [...(conversationHistory || []).filter((m: any) => m?.role === "user").map((m: any) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))), input].join("\n"));
           output = v.output;
         } catch (_) { /* validador nunca derruba a resposta */ }
       }
