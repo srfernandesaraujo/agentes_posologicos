@@ -253,3 +253,96 @@ export function describeAction(p: ActionPayload): string {
   if (p.type === "evento") return `evento "${p.title}" em ${p.start.replace("T", " às ")}`;
   return `convite para a reunião, enviado a ${p.to.join(", ")}`;
 }
+
+// ---------- envio por Resend (e-mail, convite e evento como .ics) ----------
+// Os e-mails saem do domínio do sistema, "em nome" do anfitrião, com Reply-To para ele. Evento = e-mail com anexo .ics.
+
+export const MAIL_FROM_ADDRESS = "noreply@agentes-ai.posologia.app";
+/** Plano gratuito do Resend: ~100 e-mails/dia no domínio inteiro. O teto global deixa folga para os e-mails do sistema. */
+export const MAIL_DAILY_USER_CAP = 10;
+export const MAIL_DAILY_GLOBAL_CAP = 80;
+
+/** Nome do anfitrião seguro para cabeçalho: sem quebra de linha, aspas nem sinais de endereço. */
+export function safeDisplayName(name: string): string {
+  return String(name || "").replace(/[\r\n"<>@,;:\\]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+}
+
+export function formatFrom(hostName: string): string {
+  const n = safeDisplayName(hostName);
+  return `${n ? n + " via Posologia" : "Posologia"} <${MAIL_FROM_ADDRESS}>`;
+}
+
+/** Quem recebe o e-mail da ação. No evento, o anfitrião também recebe uma cópia (é assim que o evento chega à agenda dele). */
+export function actionRecipients(p: ActionPayload, hostEmail: string): string[] {
+  const list = p.type === "evento" ? [...p.attendees, hostEmail] : p.to;
+  const out: string[] = [];
+  for (const e of list.map((x) => x.trim().toLowerCase()).filter(Boolean)) if (!out.includes(e)) out.push(e);
+  return out;
+}
+
+/** Quantos e-mails uma ação já registrada consome (o evento conta os convidados mais o anfitrião). */
+export function recipientCountOf(type: string, payload: Record<string, unknown>): number {
+  if (type === "evento") return (Array.isArray(payload.attendees) ? payload.attendees.length : 0) + 1;
+  return Array.isArray(payload.to) ? payload.to.length : 0;
+}
+
+export function checkMailQuota(p: { userUsed: number; globalUsed: number; needed: number }): { ok: true } | { ok: false; reason: string } {
+  if (p.userUsed + p.needed > MAIL_DAILY_USER_CAP) return { ok: false, reason: `Limite de ${MAIL_DAILY_USER_CAP} e-mails por dia atingido (${p.userUsed} usados nas últimas 24 horas). Tente mais tarde.` };
+  if (p.globalUsed + p.needed > MAIL_DAILY_GLOBAL_CAP) return { ok: false, reason: "O limite diário de envios do sistema foi atingido. Tente amanhã." };
+  return { ok: true };
+}
+
+const icsEscape = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+
+/** Dobra linhas do .ics em até 75 bytes (RFC 5545), sem partir caractere multibyte. */
+export function foldIcsLine(line: string): string {
+  const enc = new TextEncoder();
+  const parts: string[] = [];
+  let cur = "";
+  let bytes = 0;
+  let limit = 75;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    if (bytes + n > limit) { parts.push(cur); cur = ""; bytes = 0; limit = 74; }
+    cur += ch; bytes += n;
+  }
+  parts.push(cur);
+  return parts.join("\r\n ");
+}
+
+const icsUtc = (localSp: string) => {
+  const t = new Date(startToUtcMs(localSp));
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `${t.getUTCFullYear()}${p2(t.getUTCMonth() + 1)}${p2(t.getUTCDate())}T${p2(t.getUTCHours())}${p2(t.getUTCMinutes())}00Z`;
+};
+
+/** Arquivo .ics (METHOD:PUBLISH: o cliente oferece "adicionar ao calendário", sem pedir resposta ao organizador). Horário em UTC. */
+export function buildIcs(p: EventPayload, o: { uid: string; hostName: string; meetingTitle: string; nowMs: number }): string {
+  const stamp = new Date(o.nowMs).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const desc = (p.description ? p.description + "\n\n" : "") + `Criado por ${safeDisplayName(o.hostName) || "o anfitrião"} com apoio de IA, a partir da reunião "${o.meetingTitle.replace(/[\r\n]+/g, " ").slice(0, 100)}".`;
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Posologia//Reuniao Viva//PT-BR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VEVENT", `UID:${o.uid}@agentes-ai.posologia.app`, `DTSTAMP:${stamp}`,
+    `DTSTART:${icsUtc(p.start)}`, `DTEND:${icsUtc(eventEnd(p.start, p.durationMin))}`,
+    `SUMMARY:${icsEscape(p.title)}`, `DESCRIPTION:${icsEscape(desc)}`, "END:VEVENT", "END:VCALENDAR",
+  ];
+  return lines.map(foldIcsLine).join("\r\n") + "\r\n";
+}
+
+export function buildEventEmail(p: EventPayload, hostName: string, meetingTitle: string): { subject: string; body: string } {
+  const [d, t] = p.start.split("T");
+  const [y, m, day] = d.split("-");
+  const body = `${safeDisplayName(hostName) || "O anfitrião"} convida você para: ${p.title}\n\nQuando: ${day}/${m}/${y} às ${t} (horário de Brasília), duração de ${p.durationMin} minutos.\n${p.description ? "\n" + p.description + "\n" : ""}\nO convite de calendário está no anexo (evento.ics). Abra-o para adicionar o compromisso à sua agenda.`;
+  return { subject: `Convite: ${p.title}`.slice(0, SUBJECT_MAX).replace(/[\r\n]+/g, " "), body: body + emailFooter(hostName, meetingTitle) };
+}
+
+/** Corpo da chamada POST https://api.resend.com/emails. */
+export function buildResendBody(p: { hostName: string; hostEmail: string; to: string[]; subject: string; text: string; icsBase64?: string }): Record<string, unknown> {
+  if (hasLineBreak(p.subject) || p.to.some((e) => hasLineBreak(e) || !EMAIL_RE.test(e)) || !EMAIL_RE.test(p.hostEmail)) throw new Error("Cabeçalho de e-mail inválido");
+  return {
+    from: formatFrom(p.hostName), to: p.to, reply_to: p.hostEmail, subject: p.subject, text: p.text,
+    ...(p.icsBase64 ? { attachments: [{ filename: "evento.ics", content: p.icsBase64, content_type: "text/calendar; charset=utf-8; method=PUBLISH" }] } : {}),
+  };
+}
+
+export const toBase64Utf8 = (s: string): string => b64(new TextEncoder().encode(s));

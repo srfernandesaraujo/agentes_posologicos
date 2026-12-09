@@ -3,7 +3,7 @@ import { SKILL_TOOLS, ckdEpi2021, meld, meldNa } from "../../supabase/functions/
 
 const run = (name: string, p: Record<string, any>) => {
   const r = SKILL_TOOLS[name].run(p);
-  if (!r.ok) throw new Error(r.error);
+  if (!r.ok) throw new Error((r as { error: string }).error);
   return r.results.join(" | ");
 };
 

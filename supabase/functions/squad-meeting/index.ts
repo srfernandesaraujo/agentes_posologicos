@@ -39,10 +39,9 @@ import {
   checkInvite, canAddGuest, guestDisplayName, guestSafeMessage, type MeetingRole,
 } from "../_shared/squadMeetingAccess.ts";
 import {
-  MAX_ACTIONS_PER_MEETING, buildCalendarEvent, buildInviteEmail, buildRawEmail, canDecide, describeAction, detectActionIntent, emailFooter, extractActionProposals,
-  hasScope, neededScope, validateCandidate, type ActionPayload, type Extracted,
+  MAX_ACTIONS_PER_MEETING, actionRecipients, buildEventEmail, buildIcs, buildInviteEmail, buildResendBody, canDecide, checkMailQuota, describeAction,
+  detectActionIntent, emailFooter, extractActionProposals, recipientCountOf, toBase64Utf8, validateCandidate, type ActionPayload, type Extracted,
 } from "../_shared/squadMeetingActions.ts";
-import { getValidAccessToken, GoogleNotConnectedError, GoogleReauthRequiredError } from "../_shared/googleOAuth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -627,17 +626,25 @@ Deno.serve(async (req) => {
       if (!v.ok) throw new HttpError(400, `Não dá para executar: ${v.reason}.`, "action_invalid");
       const payload = v.payload;
 
-      // Conta Google conectada e com a permissão certa; o token é obtido antes de reservar a ação (sem efeito colateral se falhar).
-      const { data: conn } = await admin.from("google_connections").select("scopes, status").eq("user_id", user.id).maybeSingle();
-      if (!conn) throw new HttpError(409, "Conecte sua conta Google para executar esta ação.", "google_not_connected");
-      if (!hasScope(conn.scopes, neededScope(payload.type))) throw new HttpError(409, "Falta a permissão do Google para esta ação. Reconecte sua conta.", "google_scopes_missing");
-      let accessToken: string;
-      try {
-        accessToken = await getValidAccessToken(admin, user.id);
-      } catch (e) {
-        if (e instanceof GoogleNotConnectedError) throw new HttpError(409, "Conecte sua conta Google para executar esta ação.", "google_not_connected");
-        if (e instanceof GoogleReauthRequiredError) throw new HttpError(409, "O acesso ao Google expirou. Reconecte sua conta.", "google_reauth");
-        throw e;
+      // E-mails saem pelo Resend, em nome do anfitrião (Reply-To dele). Antes de reservar a ação (sem efeito colateral se falhar):
+      // e-mail do anfitrião, chave do Resend e limite diário por usuário e do sistema.
+      const hostEmail = String(authUser.email || "").trim().toLowerCase();
+      if (!hostEmail) throw new HttpError(409, "Sua conta não tem e-mail cadastrado; não dá para enviar em seu nome.", "host_email_missing");
+      const resendKey = Deno.env.get("RESEND_API_KEY");
+      if (!resendKey) throw new HttpError(503, "O envio de e-mails não está configurado no sistema.", "mail_not_configured");
+      const recipients = actionRecipients(payload, hostEmail);
+      {
+        const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+        const { data: recent } = await admin.from("squad_meeting_actions").select("owner_id, type, payload")
+          .in("status", ["executing", "done"]).gte("decided_at", since).limit(2000);
+        let userUsed = 0, globalUsed = 0;
+        for (const r of (recent || []) as Array<{ owner_id: string; type: string; payload: Record<string, unknown> }>) {
+          const n = recipientCountOf(r.type, r.payload || {});
+          globalUsed += n;
+          if (r.owner_id === user.id) userUsed += n;
+        }
+        const quota = checkMailQuota({ userUsed, globalUsed, needed: recipients.length });
+        if (!quota.ok) throw new HttpError(429, quota.reason, "mail_quota");
       }
 
       // Reserva atômica: só uma chamada passa de proposed/failed para executing (duplo clique ou duas abas não enviam duas vezes).
@@ -647,26 +654,27 @@ Deno.serve(async (req) => {
       if (!claimed || !claimed.length) throw new HttpError(409, "Esta ação já foi decidida.", "action_decided");
 
       const hostName = await displayNameOf();
-      const gfetch = async (url: string, payloadBody: unknown): Promise<{ ok: boolean; status: number; data: any }> => {
-        const r = await fetch(url, {
-          method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify(payloadBody), signal: AbortSignal.timeout(20_000),
+      const sendMail = async (to: string[], subject: string, text: string, icsBase64?: string): Promise<{ ok: boolean; status: number; data: any }> => {
+        const r = await fetch("https://api.resend.com/emails", {
+          method: "POST", headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify(buildResendBody({ hostName, hostEmail, to, subject, text, icsBase64 })), signal: AbortSignal.timeout(20_000),
         });
         const data = await r.json().catch(() => ({}));
         return { ok: r.ok, status: r.status, data };
       };
-      const sendMail = async (to: string[], subject: string, text: string) => gfetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { raw: buildRawEmail({ to, subject, body: text }) });
-      const googleError = (who: string, r: { status: number; data: any }) => who + " recusou (" + r.status + "): " + String(r.data?.error?.message || "erro desconhecido").slice(0, 200);
+      const mailError = (r: { status: number; data: any }) => "O serviço de e-mail recusou (" + r.status + "): " + String(r.data?.message || r.data?.error?.message || "erro desconhecido").slice(0, 200);
 
       let result: Record<string, unknown> | null = null;
       let errorText = "";
       try {
         if (payload.type === "email") {
-          const r = await sendMail(payload.to, payload.subject, payload.body + emailFooter(hostName, meeting.title));
-          if (r.ok) result = { id: r.data?.id ?? null }; else errorText = googleError("O Gmail", r);
+          const r = await sendMail(recipients, payload.subject, payload.body + emailFooter(hostName, meeting.title));
+          if (r.ok) result = { id: r.data?.id ?? null }; else errorText = mailError(r);
         } else if (payload.type === "evento") {
-          const r = await gfetch("https://www.googleapis.com/calendar/v3/calendars/primary/events" + (payload.attendees.length ? "?sendUpdates=all" : ""), buildCalendarEvent(payload, hostName, meeting.title));
-          if (r.ok) result = { id: r.data?.id ?? null, link: r.data?.htmlLink ?? null }; else errorText = googleError("A Agenda", r);
+          const mail = buildEventEmail(payload, hostName, meeting.title);
+          const ics = buildIcs(payload, { uid: row.id, hostName, meetingTitle: meeting.title, nowMs: Date.now() });
+          const r = await sendMail(recipients, mail.subject, mail.body, toBase64Utf8(ics));
+          if (r.ok) result = { id: r.data?.id ?? null }; else errorText = mailError(r);
         } else {
           const { count: activeInvites } = await admin.from("squad_meeting_invites").select("id", { count: "exact", head: true })
             .eq("meeting_id", meeting.id).is("revoked_at", null).gt("expires_at", new Date().toISOString());
@@ -678,18 +686,18 @@ Deno.serve(async (req) => {
             }).select("id").single();
             if (invErr) throw invErr;
             const mail = buildInviteEmail({ hostName, meetingTitle: meeting.title, url: APP_URL + "/reuniao-viva/convite/" + token, role: payload.role, note: payload.note });
-            const r = await sendMail(payload.to, mail.subject, mail.body);
+            const r = await sendMail(recipients, mail.subject, mail.body);
             if (r.ok) result = { id: r.data?.id ?? null, invite_id: inv.id };
             else {
               await admin.from("squad_meeting_invites").update({ revoked_at: new Date().toISOString() }).eq("id", inv.id); // o link não chegou a ninguém
-              errorText = googleError("O Gmail", r);
+              errorText = mailError(r);
             }
           }
         }
       } catch (e) {
         // Sem resposta do Google: pode ter saído mesmo assim. Não dá para saber, então o cartão manda conferir antes de tentar de novo.
         console.warn("[squad-meeting] ação sem confirmação:", (e as Error).message);
-        errorText = "Não consegui confirmar a resposta do Google. Confira a pasta Enviados ou a Agenda antes de tentar de novo.";
+        errorText = "Não consegui confirmar a resposta do serviço de e-mail. O envio pode ter saído; pergunte ao destinatário antes de tentar de novo.";
       }
 
       const sink: any[] = [];
