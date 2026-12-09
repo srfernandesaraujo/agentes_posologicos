@@ -1,0 +1,4 @@
+-- Adiciona a ferramenta calc_ckid_u25 (TFG 1–25 anos, creatinina; coeficientes do NIDDK, rev. maio/2025) à skill escores-clinicos. Idempotente.
+UPDATE public.library_skills SET tools = array_append(COALESCE(tools, ARRAY[]::text[]), 'calc_ckid_u25')
+WHERE slug = 'escores-clinicos' AND NOT ('calc_ckid_u25' = ANY(COALESCE(tools, ARRAY[]::text[])));
+UPDATE public.library_skills SET instructions_md = replace(instructions_md, $sk$5. **Criança/adolescente:** use o Schwartz bedside (derivado para 1–16 anos); acima disso ou em lactentes siga os avisos da ferramenta. Não use CKD-EPI em criança.$sk$, $sk$5. **Criança/adolescente/jovem:** de 1 a 25 anos prefira a **CKiD U25** (exige idade, sexo, altura e creatinina); o Schwartz bedside (0,413 × altura ÷ creatinina) é o atalho para 1–16 anos quando faltar o sexo ou a idade exata. Acima de 25 anos use CKD-EPI. Não use CKD-EPI em criança.$sk$) WHERE slug = 'escores-clinicos';

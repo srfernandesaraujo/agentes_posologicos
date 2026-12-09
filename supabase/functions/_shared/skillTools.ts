@@ -505,8 +505,46 @@ const calcSchwartz: SkillTool = {
   },
 };
 
+
+/** CKiD U25 (creatinina), 1–25 anos. κ por sexo e idade conforme NIDDK (revisado em maio/2025); altura em metros. */
+export function ckidU25Kappa(age: number, sex: "M" | "F"): number {
+  if (age >= 18) return sex === "F" ? 41.4 : 50.8;
+  if (age >= 12) return sex === "F" ? 36.1 * Math.pow(1.023, age - 12) : 39.0 * Math.pow(1.045, age - 12);
+  return (sex === "F" ? 36.1 : 39.0) * Math.pow(1.008, age - 12);
+}
+export function ckidU25(age: number, sex: "M" | "F", heightCm: number, scrMgDl: number): number {
+  return ckidU25Kappa(age, sex) * (heightCm / 100 / scrMgDl);
+}
+const calcU25: SkillTool = {
+  name: "calc_ckid_u25",
+  title: "TFG pediátrica e jovem (CKiD U25, creatinina)",
+  description: "TFG estimada de 1 a 25 anos pela equação CKiD U25 (creatinina): κ × altura(m) ÷ creatinina(mg/dL), com κ por sexo e idade. Preferida à Schwartz bedside em adolescentes e jovens adultos.",
+  params: [
+    { name: "idade", label: "idade (anos)", type: "number", unit: "anos", min: 1, max: 25, description: "idade em anos (pode ser fracionada, ex.: 8,5)" },
+    sexParamU25(),
+    { name: "altura_cm", label: "altura (cm)", type: "number", unit: "cm", min: 60, max: 210, description: "altura em cm" },
+    { name: "creatinina_mg_dl", label: "creatinina sérica (mg/dL)", type: "number", unit: "mg/dL", min: 0.1, max: 15, description: "creatinina sérica em mg/dL" },
+  ],
+  missing: (p) => need(p, [["idade", "idade (anos)"], ["sexo", "sexo"], ["altura_cm", "altura (cm)"], ["creatinina_mg_dl", "creatinina sérica (mg/dL)"]]),
+  run(p) {
+    if (p.idade > 25.999) return { ok: false, error: "A equação CKiD U25 vale de 1 a 25 anos." };
+    const e = ckidU25(p.idade, p.sexo, p.altura_cm, p.creatinina_mg_dl);
+    return {
+      ok: true,
+      warnings: [
+        "Estimativa normalizada por 1,73 m². Vale para creatinina estável, de preferência dosada por método enzimático.",
+        "Segundo o NIDDK, a validade foi demonstrada para TFG estimada ≥ 75 mL/min/1,73 m² em crianças e jovens europeus saudáveis; abaixo disso, interprete com cautela.",
+        "Para dose de fármaco, confira qual medida a bula usa (Cockcroft-Gault é a mais comum em adultos).",
+      ],
+      results: [`TFG (CKiD U25) = ${fmt(e, 1)} mL/min/1,73 m²`, `κ usado = ${fmt(ckidU25Kappa(p.idade, p.sexo), 2)}`],
+      formula: "eGFR = κ × altura(m) ÷ creatinina(mg/dL); κ F: 36,1×1,008^(idade−12) (1 a <12), 36,1×1,023^(idade−12) (12 a <18), 41,4 (18–25); κ M: 39,0×1,008^(idade−12), 39,0×1,045^(idade−12), 50,8 (CKiD U25, NIDDK)",
+    };
+  },
+};
+function sexParamU25(): ToolParam { return { name: "sexo", label: "sexo", type: "enum", options: ["M", "F"], description: "sexo biológico: M ou F" }; }
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 

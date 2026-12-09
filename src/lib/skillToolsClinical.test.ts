@@ -68,3 +68,25 @@ describe("Schwartz bedside", () => {
     expect(SKILL_TOOLS.calc_schwartz.missing({ altura_cm: 120 })).toEqual(["creatinina sérica (mg/dL)"]);
   });
 });
+
+import { ckidU25, ckidU25Kappa } from "../../supabase/functions/_shared/skillTools";
+describe("CKiD U25", () => {
+  it("κ conforme a tabela do NIDDK", () => {
+    expect(ckidU25Kappa(12, "F")).toBeCloseTo(36.1, 5);
+    expect(ckidU25Kappa(12, "M")).toBeCloseTo(39.0, 5);
+    expect(ckidU25Kappa(18, "F")).toBe(41.4);
+    expect(ckidU25Kappa(25, "M")).toBe(50.8);
+    expect(ckidU25Kappa(8, "F")).toBeCloseTo(36.1 * Math.pow(1.008, -4), 5);
+    expect(ckidU25Kappa(15, "M")).toBeCloseTo(39.0 * Math.pow(1.045, 3), 5);
+  });
+  it("valores calculados à mão", () => {
+    expect(ckidU25(8, "F", 130, 0.6)).toBeCloseTo(75.8, 1);
+    expect(ckidU25(18, "M", 175, 0.9)).toBeCloseTo(98.8, 1);
+    expect(ckidU25(15, "M", 170, 0.8)).toBeCloseTo(94.6, 1);
+  });
+  it("recusa acima de 25 anos e pede dados faltantes", () => {
+    expect(SKILL_TOOLS.calc_ckid_u25.run({ idade: 30, sexo: "F", altura_cm: 165, creatinina_mg_dl: 0.8 }).ok).toBe(false);
+    expect(SKILL_TOOLS.calc_ckid_u25.missing({ idade: 10 })).toEqual(["sexo", "altura (cm)", "creatinina sérica (mg/dL)"]);
+    expect(run("calc_ckid_u25", { idade: 18, sexo: "M", altura_cm: 175, creatinina_mg_dl: 0.9 })).toContain("98,8");
+  });
+});
