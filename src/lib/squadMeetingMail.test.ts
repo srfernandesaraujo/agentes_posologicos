@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAIL_DAILY_GLOBAL_CAP, MAIL_DAILY_USER_CAP, actionRecipients, buildEventEmail, buildIcs, buildResendBody, checkMailQuota, foldIcsLine, formatFrom,
+  isPlaceholderEmail, parseEmails, validateCandidate, MAIL_DAILY_GLOBAL_CAP, MAIL_DAILY_USER_CAP, actionRecipients, buildEventEmail, buildIcs, buildResendBody, checkMailQuota, foldIcsLine, formatFrom,
   recipientCountOf, safeDisplayName, toBase64Utf8, type EventPayload,
 } from "../../supabase/functions/_shared/squadMeetingActions";
 
@@ -83,5 +83,28 @@ describe("corpo da chamada ao Resend", () => {
     expect(() => buildResendBody({ ...base, subject: "Oi\r\nBcc: x@y.com" })).toThrow();
     expect(() => buildResendBody({ ...base, to: ["a@b.com\nx@y.com"] })).toThrow();
     expect(() => buildResendBody({ ...base, hostEmail: "invalido" })).toThrow();
+  });
+});
+
+describe("endereços de exemplo e atalho \"eu\"", () => {
+  it("reconhece endereços de exemplo e deixa passar os reais", () => {
+    for (const e of ["dono@exemplo.com", "pessoa@example.com", "x@example.org", "a@teste.com.br", "a@site.test", "a@localhost"]) expect(isPlaceholderEmail(e)).toBe(true);
+    for (const e of ["ana@clinica.com.br", "sergio@gmail.com", "a@exemploclinica.com.br"]) expect(isPlaceholderEmail(e)).toBe(false);
+  });
+  it("recusa endereço de exemplo com mensagem clara", () => {
+    const r = parseEmails("dono@exemplo.com");
+    expect(r.ok).toBe(false);
+    expect((r as { reason: string }).reason).toContain("endereço de exemplo");
+  });
+  it("\"eu\", \"me\", \"dono\" viram o e-mail do anfitrião; sem e-mail dele continua inválido", () => {
+    expect(parseEmails("eu", 5, "host@gmail.com")).toEqual({ ok: true, list: ["host@gmail.com"] });
+    expect(parseEmails("Dono, ana@clinica.com.br", 5, "host@gmail.com")).toEqual({ ok: true, list: ["host@gmail.com", "ana@clinica.com.br"] });
+    expect(parseEmails("eu").ok).toBe(false);
+  });
+  it("proposta com \"para: eu\" é validada com o e-mail do anfitrião; com exemplo.com é barrada", () => {
+    const base = { type: "email", subject: "Resumo", body: "texto" };
+    const ok = validateCandidate({ ...base, to: "eu" }, Date.now(), "host@gmail.com");
+    expect(ok.ok && ok.payload.type === "email" && ok.payload.to).toEqual(["host@gmail.com"]);
+    expect(validateCandidate({ ...base, to: "dono@exemplo.com" }, Date.now(), "host@gmail.com").ok).toBe(false);
   });
 });

@@ -9,21 +9,21 @@ import { MEETING_LIVE_RULES } from "../../supabase/functions/_shared/squadMeetin
 
 const NOW = Date.parse("2026-11-22T15:00:00Z"); // 12:00 em São Paulo
 
-const emailBlock = (extra = "") => `Preparei o e-mail para aprovação.\n[[ACAO]]\ntipo: email\npara: ana@exemplo.com, bia@exemplo.com\nassunto: Resumo da reunião\ncorpo: Olá, segue o resumo.\nSegunda linha${extra}\n[[/ACAO]]`;
+const emailBlock = (extra = "") => `Preparei o e-mail para aprovação.\n[[ACAO]]\ntipo: email\npara: ana@clinica.com.br, bia@clinica.com.br\nassunto: Resumo da reunião\ncorpo: Olá, segue o resumo.\nSegunda linha${extra}\n[[/ACAO]]`;
 
 describe("extractActionProposals", () => {
   it("separa o texto da fala do bloco e lê os campos", () => {
     const r = extractActionProposals(emailBlock());
     expect(r.text).toBe("Preparei o e-mail para aprovação.");
     expect(r.proposals).toHaveLength(1);
-    expect(r.proposals[0].fields).toMatchObject({ type: "email", to: "ana@exemplo.com, bia@exemplo.com", subject: "Resumo da reunião" });
+    expect(r.proposals[0].fields).toMatchObject({ type: "email", to: "ana@clinica.com.br, bia@clinica.com.br", subject: "Resumo da reunião" });
     expect(r.proposals[0].fields.body).toBe("Olá, segue o resumo.\nSegunda linha");
   });
   it("corpo vai até o fim do bloco: 'Data:' e 'Para:' no texto não viram campos", () => {
     const r = extractActionProposals(emailBlock("\nData: 20/11\nPara: todos\nAssunto: pendente"));
     expect(r.proposals[0].fields.body).toContain("Data: 20/11");
     expect(r.proposals[0].fields.body).toContain("Para: todos");
-    expect(r.proposals[0].fields.to).toBe("ana@exemplo.com, bia@exemplo.com");
+    expect(r.proposals[0].fields.to).toBe("ana@clinica.com.br, bia@clinica.com.br");
     expect(r.proposals[0].fields.subject).toBe("Resumo da reunião");
   });
   it("aceita rótulos com acento e maiúsculas", () => {
@@ -48,21 +48,21 @@ describe("extractActionProposals", () => {
 });
 
 describe("validateCandidate: e-mail", () => {
-  const base = { type: "email", to: "ana@exemplo.com", subject: "Oi", body: "Texto" };
+  const base = { type: "email", to: "ana@clinica.com.br", subject: "Oi", body: "Texto" };
   it("aceita e normaliza (minúsculas, sem repetidos)", () => {
-    const v = validateCandidate({ ...base, to: "Ana@Exemplo.com; ana@exemplo.com, bia@exemplo.com" }, NOW);
-    expect(v).toEqual({ ok: true, payload: { type: "email", to: ["ana@exemplo.com", "bia@exemplo.com"], subject: "Oi", body: "Texto" } });
+    const v = validateCandidate({ ...base, to: "Ana@Clinica.com.br; ana@clinica.com.br, bia@clinica.com.br" }, NOW);
+    expect(v).toEqual({ ok: true, payload: { type: "email", to: ["ana@clinica.com.br", "bia@clinica.com.br"], subject: "Oi", body: "Texto" } });
   });
   it("recusa quebra de linha no assunto (injeção de cabeçalho) e no destinatário", () => {
     expect(validateCandidate({ ...base, subject: "Oi\nBcc: x@y.com" }, NOW)).toMatchObject({ ok: false });
-    expect(validateCandidate({ ...base, to: "ana@exemplo.com\nBcc: x@y.com" }, NOW)).toMatchObject({ ok: false });
-    expect(validateCandidate({ ...base, to: "ana@exemplo.com,\r\nbcc:x@y.com" }, NOW)).toMatchObject({ ok: false });
+    expect(validateCandidate({ ...base, to: "ana@clinica.com.br\nBcc: x@y.com" }, NOW)).toMatchObject({ ok: false });
+    expect(validateCandidate({ ...base, to: "ana@clinica.com.br,\r\nbcc:x@y.com" }, NOW)).toMatchObject({ ok: false });
   });
   it("recusa endereço inválido, nome com colchetes e mais de 5 destinatários", () => {
-    for (const to of ["sem-arroba", "a@b", "Ana <ana@exemplo.com>", "a@b.com@c.com", "javascript:alert(1)@x.com"]) {
+    for (const to of ["sem-arroba", "a@b", "Ana <ana@clinica.com.br>", "a@b.com@c.com", "javascript:alert(1)@x.com"]) {
       expect(validateCandidate({ ...base, to }, NOW)).toMatchObject({ ok: false });
     }
-    const six = Array.from({ length: MAX_RECIPIENTS + 1 }, (_, i) => `p${i}@exemplo.com`).join(",");
+    const six = Array.from({ length: MAX_RECIPIENTS + 1 }, (_, i) => `p${i}@clinica.com.br`).join(",");
     expect(validateCandidate({ ...base, to: six }, NOW)).toMatchObject({ ok: false });
     expect(parseEmails(six.split(",").slice(0, MAX_RECIPIENTS).join(","))).toMatchObject({ ok: true });
   });
@@ -80,9 +80,9 @@ describe("validateCandidate: e-mail", () => {
 });
 
 describe("validateCandidate: evento", () => {
-  const base = { type: "evento", title: "Alinhamento", start: "2026-12-03 14:00", durationMin: "60", attendees: "ana@exemplo.com", description: "Pauta" };
+  const base = { type: "evento", title: "Alinhamento", start: "2026-12-03 14:00", durationMin: "60", attendees: "ana@clinica.com.br", description: "Pauta" };
   it("aceita e guarda o início no formato local", () => {
-    expect(validateCandidate(base, NOW)).toEqual({ ok: true, payload: { type: "evento", title: "Alinhamento", start: "2026-12-03T14:00", durationMin: 60, attendees: ["ana@exemplo.com"], description: "Pauta" } });
+    expect(validateCandidate(base, NOW)).toEqual({ ok: true, payload: { type: "evento", title: "Alinhamento", start: "2026-12-03T14:00", durationMin: 60, attendees: ["ana@clinica.com.br"], description: "Pauta" } });
   });
   it("lê datas em formato brasileiro", () => {
     expect(parseEventStart("03/12/2026 14:00")).toBe("2026-12-03T14:00");
@@ -104,7 +104,7 @@ describe("validateCandidate: evento", () => {
     expect(validateCandidate({ ...base, durationMin: 10 }, NOW)).toMatchObject({ ok: false });
     expect(validateCandidate({ ...base, durationMin: 600 }, NOW)).toMatchObject({ ok: false });
     expect(validateCandidate({ ...base, durationMin: "abc" }, NOW)).toMatchObject({ ok: false });
-    const six = Array.from({ length: 6 }, (_, i) => `p${i}@exemplo.com`).join(",");
+    const six = Array.from({ length: 6 }, (_, i) => `p${i}@clinica.com.br`).join(",");
     expect(validateCandidate({ ...base, attendees: six }, NOW)).toMatchObject({ ok: false });
     expect(validateCandidate({ ...base, attendees: "" }, NOW)).toMatchObject({ ok: true });
   });
@@ -117,16 +117,16 @@ describe("validateCandidate: evento", () => {
     const ev = buildCalendarEvent((ok as any).payload, "Sergio", "Interações") as any;
     expect(ev.start).toEqual({ dateTime: "2026-12-03T14:00:00", timeZone: "America/Sao_Paulo" });
     expect(ev.end.dateTime).toBe("2026-12-03T15:00:00");
-    expect(ev.attendees).toEqual([{ email: "ana@exemplo.com" }]);
+    expect(ev.attendees).toEqual([{ email: "ana@clinica.com.br" }]);
     expect(ev.description).toContain("com apoio de IA");
   });
 });
 
 describe("validateCandidate: aviso de convite", () => {
   it("aceita, normaliza o papel e exige destinatário", () => {
-    expect(validateCandidate({ type: "aviso_convite", to: "ana@exemplo.com", role: "participante", note: "Venha" }, NOW))
-      .toEqual({ ok: true, payload: { type: "aviso_convite", to: ["ana@exemplo.com"], role: "participant", note: "Venha" } });
-    expect(validateCandidate({ type: "aviso_convite", to: "ana@exemplo.com", role: "admin" }, NOW)).toMatchObject({ ok: true, payload: { role: "observer" } });
+    expect(validateCandidate({ type: "aviso_convite", to: "ana@clinica.com.br", role: "participante", note: "Venha" }, NOW))
+      .toEqual({ ok: true, payload: { type: "aviso_convite", to: ["ana@clinica.com.br"], role: "participant", note: "Venha" } });
+    expect(validateCandidate({ type: "aviso_convite", to: "ana@clinica.com.br", role: "admin" }, NOW)).toMatchObject({ ok: true, payload: { role: "observer" } });
     expect(validateCandidate({ type: "aviso_convite", to: "" }, NOW)).toMatchObject({ ok: false });
   });
   it("o e-mail do convite leva o link, o papel e o rodapé de IA", () => {
@@ -150,8 +150,8 @@ describe("montagem do e-mail (MIME)", () => {
   };
   it("assunto e corpo com acentos e emoji voltam idênticos; só uma linha de cada cabeçalho", () => {
     const subject = "Reunião: ação e decisão ✔ sobre interações medicamentosas e outros assuntos longos para forçar a dobra";
-    const mime = decode(buildRawEmail({ to: ["ana@exemplo.com"], subject, body: "Olá, tudo bem?\nÇ ã é ü 😀" }));
-    expect(mime).toMatch(/^To: ana@exemplo\.com\r\nSubject: =\?UTF-8\?B\?/);
+    const mime = decode(buildRawEmail({ to: ["ana@clinica.com.br"], subject, body: "Olá, tudo bem?\nÇ ã é ü 😀" }));
+    expect(mime).toMatch(/^To: ana@clinica.com.br\r\nSubject: =\?UTF-8\?B\?/);
     expect(mime).toContain("Content-Type: text/plain; charset=\"UTF-8\"");
     const subjectBlock = mime.split("\r\n").slice(1).join("\r\n").split("MIME-Version")[0];
     const words = [...subjectBlock.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)].map((m) => m[1]);

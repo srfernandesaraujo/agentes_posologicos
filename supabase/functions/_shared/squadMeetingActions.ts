@@ -36,10 +36,11 @@ export function detectActionIntent(text: string): boolean {
 
 export const ACTION_RULES =
   "AÇÕES (opcional): você pode PROPOR um e-mail, um evento na agenda ou um convite para a reunião, mas só quando o dono pedir ou quando a reunião combinar isso. " +
-  "Nada é enviado por você: o dono revisa e aprova num cartão. Proponha com um bloco no FIM da fala (máx. 1 por fala), sem inventar endereços (use só e-mails que o dono ou a conversa citaram):\n" +
-  "[[ACAO]]\ntipo: email\npara: pessoa@exemplo.com\nassunto: ...\ncorpo: ...\n[[/ACAO]]\n" +
-  "[[ACAO]]\ntipo: evento\ntitulo: ...\ninicio: 2026-12-03 14:00\nduracao: 60\nconvidados: pessoa@exemplo.com\ndescricao: ...\n[[/ACAO]]\n" +
-  "[[ACAO]]\ntipo: aviso_convite\npara: pessoa@exemplo.com\npapel: participante\nnota: ...\n[[/ACAO]]\n" +
+  "Nada é enviado por você: o dono revisa e aprova num cartão. Proponha com um bloco no FIM da fala (máx. 1 por fala). " +
+  "ENDEREÇOS: use só e-mails que o dono ou a conversa citaram e NUNCA invente nem use endereços de exemplo (exemplo.com, example.com...). Se o dono pediu para enviar a ele mesmo (\"me envie\", \"manda para mim\"), escreva exatamente \"para: eu\" (o sistema troca pelo e-mail dele). Se não souber o e-mail de outra pessoa, PERGUNTE em vez de propor.\n" +
+  "[[ACAO]]\ntipo: email\npara: eu\nassunto: ...\ncorpo: ...\n[[/ACAO]]\n" +
+  "[[ACAO]]\ntipo: evento\ntitulo: ...\ninicio: 2026-12-03 14:00\nduracao: 60\nconvidados: (e-mails citados pelo dono, opcional)\ndescricao: ...\n[[/ACAO]]\n" +
+  "[[ACAO]]\ntipo: aviso_convite\npara: (e-mail citado pelo dono)\npapel: participante\nnota: ...\n[[/ACAO]]\n" +
   "Fora do bloco, diga em uma frase o que preparou e que depende da aprovação. Nunca diga que já enviou.";
 
 const KEY_ALIASES: Record<string, string> = {
@@ -92,13 +93,25 @@ const hasLineBreak = (s: string) => new RegExp("[\r\n\u2028\u2029]").test(s);
 const EMAIL_RE = /^[^\s@<>",;()\[\]\\:]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 /** Lista de e-mails separados por vírgula, ponto e vírgula ou espaço. Recusa "Nome <a@b.com>" e qualquer coisa que não seja um endereço simples. */
-export function parseEmails(value: unknown, max = MAX_RECIPIENTS): { ok: true; list: string[] } | { ok: false; reason: string } {
+/** Endereços de exemplo que o modelo costuma inventar (pessoa@exemplo.com, dono@example.com...). Nunca são o endereço de ninguém. */
+export function isPlaceholderEmail(email: string): boolean {
+  const domain = email.toLowerCase().split("@")[1] || "";
+  return /^(exemplo|example|teste|test|email|mail|dominio|domain)\.(com|org|net|com\.br|org\.br|br)$/.test(domain)
+    || /\.(test|invalid|example|localhost)$/.test(domain) || domain === "localhost";
+}
+
+/** Palavras que significam "o próprio anfitrião" (ex.: "me envie um e-mail"). O código troca pelo e-mail dele; o modelo nunca vê o endereço. */
+const SELF_WORDS = new Set(["eu", "me", "mim", "dono", "anfitriao", "anfitriao(a)", "host", "voce"]);
+
+export function parseEmails(value: unknown, max = MAX_RECIPIENTS, hostEmail?: string): { ok: true; list: string[] } | { ok: false; reason: string } {
   const raw = Array.isArray(value) ? value.map(String).join(",") : String(value ?? "");
   if (hasLineBreak(raw.trim())) return { ok: false, reason: "os endereços de e-mail não podem ter quebra de linha" };
-  const parts = raw.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  const parts = raw.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)
+    .map((x) => (hostEmail && SELF_WORDS.has(norm(x)) ? hostEmail : x));
   const list: string[] = [];
   for (const p of parts) {
     const e = p.toLowerCase();
+    if (isPlaceholderEmail(e)) return { ok: false, reason: `"${p.slice(0, 60)}" é um endereço de exemplo, não de uma pessoa real. Informe o e-mail verdadeiro (ou escreva "eu" para enviar a você mesmo)` };
     if (e.length > 254 || !EMAIL_RE.test(e)) return { ok: false, reason: `endereço de e-mail inválido: ${p.slice(0, 60)}` };
     if (!list.includes(e)) list.push(e);
   }
@@ -141,10 +154,10 @@ const clean = (v: unknown) => String(v ?? "").replace(/\u0000/g, "").trim();
 const fail = (reason: string): Validation => ({ ok: false, reason });
 
 /** Valida os campos (do agente ou editados pelo anfitrião) e devolve o conteúdo normalizado. */
-export function validateCandidate(c: Record<string, unknown>, now: number): Validation {
+export function validateCandidate(c: Record<string, unknown>, now: number, hostEmail?: string): Validation {
   const type = norm(clean(c.type)).replace(/[^a-z_]/g, "");
   if (type === "email" || type === "e_mail") {
-    const to = parseEmails(c.to);
+    const to = parseEmails(c.to, MAX_RECIPIENTS, hostEmail);
     if ("reason" in to) return fail(to.reason);
     if (!to.list.length) return fail("falta o destinatário do e-mail");
     const subject = clean(c.subject);
@@ -167,14 +180,14 @@ export function validateCandidate(c: Record<string, unknown>, now: number): Vali
     if (ms > now + 400 * 24 * 3600_000) return fail("a data do evento está longe demais (máximo de um ano)");
     const dur = Math.round(Number(String(c.durationMin ?? "").replace(/[^\d.]/g, "")));
     if (!Number.isFinite(dur) || dur < 15 || dur > 480) return fail("a duração deve ficar entre 15 e 480 minutos");
-    const at = parseEmails(c.attendees);
+    const at = parseEmails(c.attendees, MAX_RECIPIENTS, hostEmail);
     if ("reason" in at) return fail(at.reason);
     const description = clean(c.description);
     if (description.length > DESCRIPTION_MAX) return fail(`a descrição passa de ${DESCRIPTION_MAX} caracteres`);
     return { ok: true, payload: { type: "evento", title, start, durationMin: dur, attendees: at.list, description } };
   }
   if (type === "aviso_convite" || type === "convite") {
-    const to = parseEmails(c.to);
+    const to = parseEmails(c.to, MAX_RECIPIENTS, hostEmail);
     if ("reason" in to) return fail(to.reason);
     if (!to.list.length) return fail("falta o e-mail de quem vai receber o convite");
     const role = /participante|participant/.test(norm(clean(c.role))) ? "participant" : "observer";

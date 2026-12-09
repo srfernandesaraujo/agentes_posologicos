@@ -269,7 +269,7 @@ Deno.serve(async (req) => {
         let saved = 0;
         for (const pr of ex.proposals) {
           if (room <= 0) { notes.push(`limite de ${MAX_ACTIONS_PER_MEETING} ações por reunião`); break; }
-          const v = validateCandidate(pr.fields, Date.now());
+          const v = validateCandidate(pr.fields, Date.now(), String((user as { email?: string }).email || "").trim().toLowerCase() || undefined);
           if (!v.ok) { notes.push(v.reason); continue; }
           // Mesmos filtros das mensagens: dados pessoais conforme a sensibilidade do squad e, nos squads de código, segredos.
           const found = new Map<string, number>();
@@ -622,7 +622,7 @@ Deno.serve(async (req) => {
       const edits = body?.edits && typeof body.edits === "object" ? body.edits as Record<string, unknown> : {};
       const candidate: Record<string, unknown> = { ...(row.payload as Record<string, unknown>), type: row.type };
       for (const k of EDITABLE) if (k in edits) candidate[k] = edits[k];
-      const v = validateCandidate(candidate, Date.now());
+      const v = validateCandidate(candidate, Date.now(), String(authUser.email || "").trim().toLowerCase() || undefined);
       if (!v.ok) throw new HttpError(400, `Não dá para executar: ${v.reason}.`, "action_invalid");
       const payload = v.payload;
 
