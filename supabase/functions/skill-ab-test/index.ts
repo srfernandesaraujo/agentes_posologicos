@@ -75,7 +75,7 @@ Deno.serve(async (req) => {
 ${toolsBlock}` : ""}`;
 
     const ask = (system: string) => callWithFallback(admin, keys, {
-      systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 6000, timeoutMs: 55000,
+      systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 12000, timeoutMs: 90000,
     });
     const [without, withSkill] = await Promise.all([ask(baseSystem), ask(withSkillSystem)]);
     if (!without?.ok || !withSkill?.ok) return json({ error: `Falha ao gerar respostas: ${without?.errorText || withSkill?.errorText || "sem resposta"}` }, 502);
@@ -97,16 +97,20 @@ ${toolsBlock}` : ""}`;
     const rulesBlock = rules.length
       ? `\nCONFERÊNCIA AUTOMÁTICA (feita por código, confiável) das regras objetivas de estrutura e limites que o agente deve cumprir:\n- Resposta A violou: ${violA.length ? violA.join(" | ") : "nenhuma regra"}\n- Resposta B violou: ${violB.length ? violB.join(" | ") : "nenhuma regra"}\n`
       : "";
+    // O juiz recebe a resposta inteira (provas e planos passam de 7 mil caracteres). Se mesmo assim passar do limite, o corte é avisado no texto,
+    // para o juiz não tomar um corte de avaliação por um defeito da resposta.
+    const JUDGE_MAX_CHARS = 30000;
+    const clip = (t: string) => t.length > JUDGE_MAX_CHARS ? `${t.slice(0, JUDGE_MAX_CHARS)}\n[... TRECHO FINAL OMITIDO SÓ NA AVALIAÇÃO: a resposta original continua; NÃO a trate como incompleta ou cortada]` : t;
     const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.${agentLabel ? ` As duas vieram do MESMO agente ("${agentLabel}"), com o mesmo prompt de sistema: seguir o formato e o roteiro desse agente é correto e não deve ser penalizado; avalie só a diferença de qualidade, fidelidade a dados verificáveis e completude.` : ""}
 
 PEDIDO:
 ${String(prompt).slice(0, 3000)}
 
 RESPOSTA A:
-${A.slice(0, 7000)}
+${clip(A)}
 
 RESPOSTA B:
-${B.slice(0, 7000)}
+${clip(B)}
 ${rulesBlock}
 COMO AVALIAR (siga na ordem):
 1. SE HOUVER VALORES NUMÉRICOS CALCULADOS, VERIFIQUE-OS ANTES DE PONTUAR (se não houver cálculo no pedido, pule os passos 1 e 2 e deixe "checks" vazio). Para cada resposta, liste todo valor numérico calculado (ASC, clearance, doses, velocidades, pontuações) e RECALCULE você mesmo, passo a passo, a partir dos dados do pedido e da fórmula que a própria resposta declarou. Fórmulas diferentes dão valores diferentes e ambos podem estar certos (ex.: Mosteller ≠ Du Bois; peso real ≠ ideal ≠ ajustado): compare cada número com a fórmula que ESSA resposta usou, nunca com o número da outra resposta. Arredondamento de até 1% não é erro.
