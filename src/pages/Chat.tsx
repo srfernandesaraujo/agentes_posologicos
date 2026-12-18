@@ -754,6 +754,18 @@ export default function Chat() {
                   </SheetContent>
                 </Sheet>
               )}
+              {!isCustom && isAdmin && actualAgentId && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigate(`/admin/agente/${actualAgentId}`)}
+                  title="Ver/editar system prompt (Admin)"
+                  className="gap-1.5 text-xs text-white/60 hover:bg-white/10 hover:text-white"
+                >
+                  <Settings2 className="h-4 w-4" />
+                  System prompt
+                </Button>
+              )}
               <div className={`flex items-center gap-1 text-sm text-white/50 ${v2 ? "font-mono text-xs" : ""}`}>
                 <Coins className="h-4 w-4 text-[hsl(38,92%,50%)]" />
                 {isCustom ? `${CUSTOM_AGENT_INTERACTION_COST}` : agent.credit_cost} crédito/uso
