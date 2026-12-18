@@ -157,3 +157,6 @@ verify_jwt = false
 
 [functions.skill-ab-test]
 verify_jwt = false
+
+[functions.skill-tool-test]
+verify_jwt = false

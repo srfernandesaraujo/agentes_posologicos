@@ -6865,12 +6865,13 @@ Deno.serve(async (req) => {
     });
 
     // Wrapper for successful AI responses - deducts credits and logs usage server-side
-    const skillOut = { validators: [] as string[] }; // preenchido pelo roteador de skills
+    const skillOut = { validators: [] as string[], asserts: [] as any[], dataText: "" }; // preenchido pelo roteador de skills
     const successResponse = async (output: string, usageMeta?: { provider: string; model: string; tokensInput: number; tokensOutput: number; promptType?: string }) => {
-      if (skillOut.validators.length) {
+      if (skillOut.validators.length || skillOut.asserts.length) {
         try {
           const v = await validateAndRepair(createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), userId || null, skillOut.validators, output,
-            [...(conversationHistory || []).filter((m: any) => m?.role === "user").map((m: any) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))), input].join("\n"));
+            [...(conversationHistory || []).filter((m: any) => m?.role === "user").map((m: any) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))), input].join("\n"),
+            { asserts: skillOut.asserts, dataText: skillOut.dataText });
           output = v.output;
         } catch (_) { /* validador nunca derruba a resposta */ }
       }

@@ -5,6 +5,8 @@ import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "./llmProvider.ts";
 import { SKILL_VALIDATORS, runValidators, buildRepairPrompt } from "./skillValidators.ts";
 import { SKILL_TOOLS, buildToolExtractionPrompt, parseToolCalls, runToolCalls } from "./skillTools.ts";
+import { buildDataExtractionPrompt, parseDataCalls, runDataCalls, type DataTool } from "./skillDataTools.ts";
+import { normalizeAsserts, runAsserts, type AssertRule } from "./skillAsserts.ts";
 
 const MAX_SKILLS = 2;
 const MAX_CHARS_PER_SKILL = 14000;
@@ -39,17 +41,51 @@ export async function runSkillTools(
   }
 }
 
-export type AgentSkillConfig = { mode: "auto" | "selected" | "off"; skillIds: string[] };
+/**
+ * Ferramentas de dados (consultas HTTP configuradas no banco): o modelo barato só escolhe consultas e termos;
+ * a chamada, a lista de domínios permitidos e a formatação são código (skillDataTools.ts). Falha silenciosa.
+ */
+export async function runSkillDataTools(
+  admin: SupabaseClient, keys: any[], toolNames: string[], input: string, recent: string,
+): Promise<{ block: string; dataText: string }> {
+  const empty = { block: "", dataText: "" };
+  try {
+    if (toolNames.length === 0) return empty;
+    const [{ data: toolRows }, { data: domainRows }] = await Promise.all([
+      admin.from("skill_data_tools").select("*").in("name", toolNames).eq("status", "approved"),
+      admin.from("skill_tool_domains").select("domain"),
+    ]);
+    const tools = (toolRows || []) as unknown as DataTool[];
+    if (tools.length === 0) return empty;
+    const res = await callWithFallback(admin, keys, {
+      messages: [{ role: "user", content: buildDataExtractionPrompt(tools, input, recent) }],
+      temperature: 0, mode: "json", maxTokens: 500, timeoutMs: 10000,
+    });
+    if (!res?.ok || !res.output) return empty;
+    const calls = parseDataCalls(res.output, tools.map((t) => t.name));
+    if (calls.length === 0) return empty;
+    return await runDataCalls(tools, calls, {
+      domains: (domainRows || []).map((d: any) => d.domain),
+      getSecret: (n) => Deno.env.get(n),
+    });
+  } catch (e) {
+    console.warn("runSkillDataTools error:", (e as Error).message);
+    return empty;
+  }
+}
+
+export type AgentSkillConfig = { mode: "auto" | "selected" | "off"; skillIds: string[]; alwaysIds?: string[] };
 
 /** Lê o modo de skills e as skills vinculadas de um agente (nativo ou personalizado). Falha = comportamento padrão (auto). */
 export async function loadAgentSkillConfig(
   admin: SupabaseClient, agentType: "native" | "custom", agentId: string, rawMode?: string | null,
 ): Promise<AgentSkillConfig> {
   const mode = rawMode === "selected" || rawMode === "off" ? rawMode : "auto";
-  if (mode !== "selected") return { mode, skillIds: [] };
+  if (mode === "off") return { mode, skillIds: [] };
   try {
-    const { data } = await admin.from("agent_library_skills").select("skill_id").eq("agent_type", agentType).eq("agent_id", agentId);
-    return { mode, skillIds: (data || []).map((r: any) => r.skill_id) };
+    let { data, error } = await admin.from("agent_library_skills").select("skill_id, always_on").eq("agent_type", agentType).eq("agent_id", agentId);
+    if (error) ({ data } = await admin.from("agent_library_skills").select("skill_id").eq("agent_type", agentType).eq("agent_id", agentId) as any);
+    return { mode, skillIds: (data || []).map((r: any) => r.skill_id), alwaysIds: (data || []).filter((r: any) => r.always_on).map((r: any) => r.skill_id) };
   } catch (_) {
     return { mode: "auto", skillIds: [] };
   }
@@ -62,7 +98,7 @@ export async function buildSkillsContext(
     /** Só agentes nativos disparam a geração automática de skills; custom/squads apenas consomem a biblioteca. */
     allowGeneration?: boolean;
     /** Recebe os validadores (em código) das skills escolhidas, para conferir a resposta final. */
-    out?: { validators: string[] };
+    out?: { validators: string[]; asserts?: AssertRule[]; dataText?: string };
     /** Configuração por agente (aba Skills do editor): auto = biblioteca toda; selected = só as vinculadas; off = nenhuma. */
     skillConfig?: AgentSkillConfig;
   },
@@ -75,10 +111,10 @@ export async function buildSkillsContext(
 
     let { data: rows, error: rowsErr } = await admin
       .from("library_skills")
-      .select("id, slug, name, description, agent_slugs, tools, validators")
+      .select("id, slug, name, description, agent_slugs, tools, validators, asserts")
       .eq("status", "approved");
-    if (rowsErr) { // coluna "tools" ainda não migrada: segue sem ferramentas em vez de desligar as skills
-      ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id, validators:id").eq("status", "approved") as any);
+    if (rowsErr) { // colunas novas ainda não migradas: segue sem elas em vez de desligar as skills
+      ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id, validators:id, asserts:id").eq("status", "approved") as any);
     }
     const allowedIds = new Set(opts.skillConfig?.skillIds || []);
     const catalog = (rows || []).filter(
@@ -151,7 +187,10 @@ Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arqu
       if (typeof w === "string") wantedFiles.set(w, null);
       else if (w && typeof w.slug === "string") wantedFiles.set(w.slug, Array.isArray(w.files) ? w.files.filter((x: any) => typeof x === "string") : []);
     }
-    const chosen = catalog.filter((s: any) => wantedFiles.has(s.slug)).slice(0, MAX_SKILLS);
+    const alwaysOn = new Set(opts.skillConfig?.alwaysIds || []);
+    const routed = catalog.filter((s: any) => wantedFiles.has(s.slug) && !alwaysOn.has(s.id)).slice(0, MAX_SKILLS);
+    // Skills "sempre ligadas" no agente entram em toda conversa, além das que o roteador escolheu.
+    const chosen = [...catalog.filter((s: any) => alwaysOn.has(s.id)), ...routed];
     if (chosen.length === 0) {
       const topic = typeof parsed?.gap?.topic === "string" ? parsed.gap.topic.trim() : "";
       if (autoGen && topic.length >= 5) await requestGeneration(admin, { topic, input, agentSlug: opts.agentSlug, userId: opts.userId });
@@ -170,9 +209,19 @@ Responda SOMENTE com JSON: {"skills": [{"slug": "slug1", "files": ["caminho/arqu
       blocks.push(`<SKILL nome="${s.name}" slug="${s.slug}">\n${body}\n</SKILL>`);
     }
     // Ferramentas determinísticas declaradas pelas skills escolhidas.
-    const toolNames = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.tools) ? s.tools : [])))].filter((n: any) => SKILL_TOOLS[n]) as string[];
-    const toolsBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, input, recent) : "";
-    if (opts.out) opts.out.validators = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.validators) ? s.validators : [])))].filter((n: any) => SKILL_VALIDATORS[n]) as string[];
+    const declaredTools = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.tools) ? s.tools : [])))] as string[];
+    const toolNames = declaredTools.filter((n) => SKILL_TOOLS[n]);
+    const dataToolNames = declaredTools.filter((n) => !SKILL_TOOLS[n]); // o restante é resolvido na tabela skill_data_tools
+    const [calcBlock, dataRes] = await Promise.all([
+      toolNames.length ? runSkillTools(admin, keys, toolNames, input, recent) : Promise.resolve(""),
+      dataToolNames.length ? runSkillDataTools(admin, keys, dataToolNames, input, recent) : Promise.resolve({ block: "", dataText: "" }),
+    ]);
+    const toolsBlock = [calcBlock, dataRes.block].filter(Boolean).join("\n\n");
+    if (opts.out) {
+      opts.out.validators = [...new Set(chosen.flatMap((s: any) => (Array.isArray(s.validators) ? s.validators : [])))].filter((n: any) => SKILL_VALIDATORS[n]) as string[];
+      opts.out.asserts = chosen.flatMap((s: any) => normalizeAsserts(s.asserts));
+      opts.out.dataText = dataRes.dataText;
+    }
     await admin.rpc("increment_library_skill_usage", { _ids: chosen.map((s: any) => s.id) });
     await admin.from("library_skill_usage").insert(chosen.map((s: any) => ({ skill_id: s.id, agent_key: opts.agentSlug })));
     console.log(`skillRouter: loaded ${chosen.map((s: any) => s.slug).join(", ")} for ${opts.agentSlug}`);
@@ -191,11 +240,14 @@ ${toolsBlock}` : ""}`;
  */
 export async function validateAndRepair(
   admin: SupabaseClient, userId: string | null, names: string[], output: string, userText?: string,
+  extra?: { asserts?: AssertRule[]; dataText?: string },
 ): Promise<{ output: string; issues: number; fixed: boolean }> {
   try {
-    if (!names.length || !output.trim()) return { output, issues: 0, fixed: false };
+    const rules = extra?.asserts || [];
+    if ((!names.length && !rules.length) || !output.trim()) return { output, issues: 0, fixed: false };
     const ctx = { userText };
-    const issues = await runValidators(names, output, ctx);
+    const check = async (text: string) => [...await runValidators(names, text, ctx), ...runAsserts(rules, text, { dataText: extra?.dataText })];
+    const issues = await check(output);
     if (!issues.length) return { output, issues: 0, fixed: false };
     const keys = await getOrderedKeysWithAdminFallback(admin, userId, { excludeProviders: ["anthropic"] });
     if (!keys.length) return { output, issues: issues.length, fixed: false };
@@ -204,7 +256,7 @@ export async function validateAndRepair(
       temperature: 0, maxTokens: 6000, timeoutMs: 40000,
     });
     if (!res?.ok || !res.output?.trim()) return { output, issues: issues.length, fixed: false };
-    const after = await runValidators(names, res.output, ctx);
+    const after = await check(res.output);
     if (after.length < issues.length) {
       console.log(`skillValidators: ${issues.length} problema(s) -> ${after.length} após correção (${names.join(",")})`);
       return { output: res.output, issues: issues.length, fixed: true };

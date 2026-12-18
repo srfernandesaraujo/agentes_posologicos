@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/skillAsserts";
+
+describe("skillAsserts", () => {
+  it("normaliza: ignora tipo desconhecido e regex inválida", () => {
+    const r = normalizeAsserts([
+      { type: "limite_caracteres", max: 10 },
+      { type: "regex_proibido", pattern: "([", message: "x" },
+      { type: "nada" },
+      { type: "secoes_obrigatorias", secoes: ["Objetivo"] },
+    ]);
+    expect(r.map((x) => x.type)).toEqual(["limite_caracteres", "secoes_obrigatorias"]);
+    expect(normalizeAsserts("lixo")).toEqual([]);
+  });
+  it("seções obrigatórias ignoram acento e caixa", () => {
+    const rules = normalizeAsserts([{ type: "secoes_obrigatorias", secoes: ["Avaliação", "Cronograma"] }]);
+    expect(runAsserts(rules, "## avaliacao\n...\n## CRONOGRAMA")).toEqual([]);
+    expect(runAsserts(rules, "## Avaliação")[0].message).toContain("Cronograma");
+  });
+  it("limite de caracteres, regex e máximo de ocorrências", () => {
+    const rules = normalizeAsserts([
+      { type: "limite_caracteres", max: 20 },
+      { type: "regex_proibido", pattern: "todas as anteriores", message: "Sem 'todas as anteriores'." },
+      { type: "regex_obrigatorio", pattern: "gabarito", message: "Falta o gabarito." },
+      { type: "max_ocorrencias", pattern: "^## Filme", flags: "im", max: 3, message: "No máximo 3 filmes" },
+    ]);
+    const msgs = runAsserts(rules, "texto muito longo com todas as anteriores\n## Filme 1\n## Filme 2\n## Filme 3\n## Filme 4").map((i) => i.message);
+    expect(msgs.some((m) => m.includes("máximo é 20"))).toBe(true);
+    expect(msgs).toContain("Sem 'todas as anteriores'.");
+    expect(msgs).toContain("Falta o gabarito.");
+    expect(msgs.some((m) => m.startsWith("No máximo 3 filmes"))).toBe(true);
+  });
+  it("ids_nos_dados: só vale com dados consultados e acusa IDs inventados", () => {
+    const rules = normalizeAsserts([{ type: "ids_nos_dados", pattern: "ID TMDB:\\s*(\\d+)" }]);
+    const text = "Contagion (ID TMDB: 1)\nFilme falso (ID TMDB: 999)";
+    expect(runAsserts(rules, text)).toEqual([]);
+    const issues = runAsserts(rules, text, { dataText: "ID TMDB: 1\nTitulo: Contagion" });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain("999");
+  });
+  it("quando: a regra só vale se a resposta casar com a condição", () => {
+    const rules = normalizeAsserts([{ type: "secoes_obrigatorias", secoes: ["Cronograma"], quando: "PLANO COMPLETO" }]);
+    expect(runAsserts(rules, "só uma proposta")).toEqual([]);
+    expect(runAsserts(rules, "PLANO COMPLETO sem a seção")).toHaveLength(1);
+    expect(normalizeAsserts([{ type: "limite_caracteres", max: 5, quando: "([" }])).toEqual([]);
+  });
+});

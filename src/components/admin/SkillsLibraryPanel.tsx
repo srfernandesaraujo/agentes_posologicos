@@ -10,13 +10,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Loader2, Plus, Trash2, CheckCircle2, Archive, FileText, Copy, Upload, Search, Sparkles, RefreshCw, X, AlertTriangle, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 import { SKILL_TOOLS } from "../../../supabase/functions/_shared/skillTools";
+import { normalizeAsserts } from "../../../supabase/functions/_shared/skillAsserts";
+import { DataToolsPanel } from "./DataToolsPanel";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
 const db = supabase as any;
 
 interface Skill {
   id: string; slug: string; name: string; description: string; instructions_md: string;
-  agent_slugs: string[] | null; tools?: string[] | null; category: string | null;
+  agent_slugs: string[] | null; tools?: string[] | null; asserts?: unknown[] | null; category: string | null;
   status: "draft" | "approved" | "archived"; source: "manual" | "generated";
   usage_count: number; updated_at: string; version?: number; generation_meta?: any; ab_result?: any;
 }
@@ -40,6 +42,8 @@ export function SkillsLibraryPanel() {
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState("");
   const [toolsText, setToolsText] = useState("");
+  const [assertsText, setAssertsText] = useState("");
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [abPrompt, setAbPrompt] = useState("");
   const [abBusy, setAbBusy] = useState(false);
   const [abResult, setAbResult] = useState<any>(null);
@@ -49,6 +53,15 @@ export function SkillsLibraryPanel() {
   const [genBusy, setGenBusy] = useState(false);
   const [filter, setFilter] = useState<"all" | Skill["status"]>("all");
   const [search, setSearch] = useState("");
+
+  const { data: dataToolNames = [] } = useQuery({
+    queryKey: ["skill-data-tool-names"],
+    queryFn: async () => {
+      const { data } = await db.from("skill_data_tools").select("name").eq("status", "approved");
+      return (data || []).map((d: any) => d.name as string);
+    },
+  });
+  const knownTool = (x: string) => !!SKILL_TOOLS[x] || dataToolNames.includes(x);
 
   const { data: skills, isLoading } = useQuery({
     queryKey: ["library-skills"],
@@ -120,13 +133,14 @@ export function SkillsLibraryPanel() {
   const openNew = () => {
     setEditing({ id: "", slug: "", name: "", description: "", instructions_md: "", agent_slugs: null, category: null,
       status: "draft", source: "manual", usage_count: 0, updated_at: "" });
-    setFiles([]); setScope(""); setToolsText("");
+    setFiles([]); setScope(""); setToolsText(""); setAssertsText("");
   };
 
   const openEdit = async (s: Skill) => {
     const { data } = await db.from("library_skill_files").select("*").eq("skill_id", s.id).order("sort_order");
     setFiles((data || []) as SkillFile[]);
     setScope((s.agent_slugs || []).join(", ")); setToolsText((s.tools || []).join(", "));
+    setAssertsText(s.asserts && s.asserts.length ? JSON.stringify(s.asserts, null, 2) : "");
     setAbResult(s.ab_result || null); setAbPrompt(s.ab_result?.prompt || "");
     setEditing(s);
   };
@@ -135,6 +149,13 @@ export function SkillsLibraryPanel() {
     if (!editing) return;
     if (!editing.name.trim() || !editing.description.trim() || !editing.instructions_md.trim()) {
       toast.error("Nome, descrição e instruções são obrigatórios"); return;
+    }
+    let assertsParsed: unknown[] = [];
+    if (assertsText.trim()) {
+      try { assertsParsed = JSON.parse(assertsText); } catch { toast.error("Asserts: JSON inválido"); return; }
+      if (!Array.isArray(assertsParsed)) { toast.error("Asserts: precisa ser uma lista"); return; }
+      const valid = normalizeAsserts(assertsParsed).length;
+      if (valid !== assertsParsed.length) { toast.error(`Asserts: ${assertsParsed.length - valid} regra(s) inválida(s) (tipo desconhecido, regex inválida ou campos faltando)`); return; }
     }
     setSaving(true);
     try {
@@ -148,6 +169,7 @@ export function SkillsLibraryPanel() {
         category: editing.category || null,
         agent_slugs: scope.trim() ? scope.split(",").map((x) => x.trim()).filter(Boolean) : null,
         tools: toolsText.trim() ? toolsText.split(",").map((x) => x.trim()).filter(Boolean) : null,
+        asserts: assertsParsed,
         status: newStatus,
       };
       if (newStatus === "approved" && editing.status !== "approved") {
@@ -182,6 +204,7 @@ export function SkillsLibraryPanel() {
     const { data } = await db.from("library_skill_files").select("*").eq("skill_id", s.id).order("sort_order");
     setFiles(((data || []) as SkillFile[]).map(({ path, content, sort_order }) => ({ path, content, sort_order })));
     setScope((s.agent_slugs || []).join(", ")); setToolsText((s.tools || []).join(", "));
+    setAssertsText(s.asserts && s.asserts.length ? JSON.stringify(s.asserts, null, 2) : "");
     setEditing({ ...s, id: "", slug: `${s.slug}-copia`, name: `${s.name} (cópia)`, status: "draft", source: "manual", usage_count: 0 });
   };
 
@@ -191,7 +214,7 @@ export function SkillsLibraryPanel() {
     const m = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
     const meta = (k: string) => m?.[1].match(new RegExp(`^${k}:\s*(.+)$`, "mi"))?.[1].trim().replace(/^["']|["']$/g, "") || "";
     const name = meta("name") || file.name.replace(/\.md$/i, "");
-    setFiles([]); setScope("");
+    setFiles([]); setScope(""); setAssertsText("");
     setEditing({ id: "", slug: slugify(name), name, description: meta("description"), instructions_md: (m ? m[2] : text).trim(),
       agent_slugs: null, category: null, status: "draft", source: "manual", usage_count: 0, updated_at: "" });
   };
@@ -201,6 +224,18 @@ export function SkillsLibraryPanel() {
     const { error } = await db.from("library_skills").delete().eq("id", s.id);
     if (error) toast.error(error.message); else { toast.success("Skill excluída"); qc.invalidateQueries({ queryKey: ["library-skills"] }); }
   };
+
+  if (toolsOpen) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-semibold text-white">Ferramentas de dados</h3>
+          <Button variant="outline" onClick={() => setToolsOpen(false)}>Voltar às skills</Button>
+        </div>
+        <DataToolsPanel />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -217,6 +252,7 @@ export function SkillsLibraryPanel() {
               <Upload className="h-4 w-4 mr-1.5" /> Importar .md
             </span>
           </label>
+          <Button variant="outline" onClick={() => setToolsOpen((v) => !v)}>Ferramentas de dados</Button>
           <Button variant="outline" onClick={() => setGenOpen(true)}><Sparkles className="h-4 w-4 mr-1.5" /> Gerar com IA</Button>
           <Button onClick={openNew}><Plus className="h-4 w-4 mr-1.5" /> Nova skill</Button>
         </div>
@@ -334,10 +370,17 @@ export function SkillsLibraryPanel() {
                 <Input placeholder="Ferramentas determinísticas (opcional, separadas por vírgula)" value={toolsText}
                   onChange={(e) => setToolsText(e.target.value)} />
                 <p className="text-[11px] text-white/40">
-                  Disponíveis: {Object.values(SKILL_TOOLS).map((t) => t.name).join(", ")}. O cálculo roda em código; o modelo só extrai os dados do pedido.
-                  {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !SKILL_TOOLS[x]).length > 0 && (
-                    <span className="text-amber-400"> Ferramenta desconhecida: {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !SKILL_TOOLS[x]).join(", ")}</span>
+                  Cálculo: {Object.values(SKILL_TOOLS).map((t) => t.name).join(", ")}. Dados externos: {dataToolNames.join(", ") || "nenhuma ativa"}. O cálculo e a consulta rodam em código; o modelo só extrai os termos do pedido.
+                  {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !knownTool(x)).length > 0 && (
+                    <span className="text-amber-400"> Ferramenta desconhecida: {toolsText.split(",").map((x) => x.trim()).filter((x) => x && !knownTool(x)).join(", ")}</span>
                   )}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Textarea rows={5} className="font-mono text-xs" value={assertsText} onChange={(e) => setAssertsText(e.target.value)}
+                  placeholder={'Asserts (JSON, opcional): regras conferidas por código na resposta. Ex.: [{"type":"secoes_obrigatorias","secoes":["Objetivos","Avaliação"]}]'} />
+                <p className="text-[11px] text-white/40">
+                  Tipos: secoes_obrigatorias, limite_caracteres, regex_obrigatorio, regex_proibido, max_ocorrencias, ids_nos_dados. Qualquer regra aceita "quando" (regex: só vale se a resposta casar) e "message". Se falhar, o sistema pede uma correção antes de responder.
                 </p>
               </div>
               <Textarea rows={12} className="font-mono text-xs" placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"

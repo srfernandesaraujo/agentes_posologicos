@@ -2,7 +2,7 @@
 // sorteada) compara. Só admin. O resultado fica salvo em library_skills.ab_result.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "../_shared/llmProvider.ts";
-import { runSkillTools } from "../_shared/skillRouter.ts";
+import { runSkillTools, runSkillDataTools } from "../_shared/skillRouter.ts";
 import { SKILL_TOOLS } from "../_shared/skillTools.ts";
 import { parseJsonLoose } from "../_shared/skillGenCore.ts";
 
@@ -42,7 +42,10 @@ Deno.serve(async (req) => {
     for (const f of (files || []) as any[]) body += `\n\n### Arquivo: ${f.path}\n${f.content}`;
     // Mesma camada determinística do chat: se a skill declara ferramentas, o cálculo roda em código.
     const toolNames = (((skill as any).tools || []) as string[]).filter((n) => SKILL_TOOLS[n]);
-    const toolsBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, String(prompt), "") : "";
+    const dataToolNames = (((skill as any).tools || []) as string[]).filter((n) => !SKILL_TOOLS[n]);
+    const calcBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, String(prompt), "") : "";
+    const dataBlock = dataToolNames.length ? (await runSkillDataTools(admin, keys, dataToolNames, String(prompt), "")).block : "";
+    const toolsBlock = [calcBlock, dataBlock].filter(Boolean).join("\n\n");
     const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.${toolsBlock ? `
 
 ${toolsBlock}` : ""}`;
