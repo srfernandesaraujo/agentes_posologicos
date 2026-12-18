@@ -38,6 +38,28 @@ Deno.serve(async (req) => {
     const keys = await getOrderedKeysWithAdminFallback(admin, user.id);
     if (!keys.length) return json({ error: "Nenhuma chave de IA disponível" }, 400);
 
+    // Skill de UM agente só: as duas respostas usam o prompt real desse agente, para medir apenas o que a skill acrescenta.
+    let baseSystem = BASE_SYSTEM;
+    let agentLabel = "";
+    const scoped = ((skill as any).agent_slugs || []) as string[];
+    if (scoped.length === 1) {
+      try {
+        const { data: ag } = await admin.from("agents").select("id, name, system_prompt").eq("slug", scoped[0]).maybeSingle();
+        if (ag) {
+          let agentPrompt = String((ag as any).system_prompt || "").trim();
+          if (!agentPrompt) {
+            const r = await fetch(`${supabaseUrl}/functions/v1/agent-chat`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: req.headers.get("Authorization") || "", apikey: Deno.env.get("SUPABASE_ANON_KEY")! },
+              body: JSON.stringify({ agentId: (ag as any).id, getDefaultPrompt: true }),
+            });
+            if (r.ok) agentPrompt = String((await r.json())?.prompt || "").trim();
+          }
+          if (agentPrompt) { baseSystem = agentPrompt; agentLabel = (ag as any).name; }
+        }
+      } catch (e) { console.warn("skill-ab-test: prompt do agente indisponível:", (e as Error).message); }
+    }
+
     let body = (skill as any).instructions_md as string;
     for (const f of (files || []) as any[]) body += `\n\n### Arquivo: ${f.path}\n${f.content}`;
     // Mesma camada determinística do chat: se a skill declara ferramentas, o cálculo roda em código.
@@ -46,21 +68,21 @@ Deno.serve(async (req) => {
     const calcBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, String(prompt), "") : "";
     const dataBlock = dataToolNames.length ? (await runSkillDataTools(admin, keys, dataToolNames, String(prompt), "")).block : "";
     const toolsBlock = [calcBlock, dataBlock].filter(Boolean).join("\n\n");
-    const withSkillSystem = `${BASE_SYSTEM}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.${toolsBlock ? `
+    const withSkillSystem = `${baseSystem}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.${toolsBlock ? `
 
 ${toolsBlock}` : ""}`;
 
     const ask = (system: string) => callWithFallback(admin, keys, {
       systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 6000, timeoutMs: 55000,
     });
-    const [without, withSkill] = await Promise.all([ask(BASE_SYSTEM), ask(withSkillSystem)]);
+    const [without, withSkill] = await Promise.all([ask(baseSystem), ask(withSkillSystem)]);
     if (!without?.ok || !withSkill?.ok) return json({ error: `Falha ao gerar respostas: ${without?.errorText || withSkill?.errorText || "sem resposta"}` }, 502);
 
     // Juiz às cegas: sorteia quem é A e quem é B.
     const swap = Math.random() < 0.5;
     const A = swap ? withSkill.output! : without.output!;
     const B = swap ? without.output! : withSkill.output!;
-    const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.
+    const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.${agentLabel ? ` As duas vieram do MESMO agente ("${agentLabel}"), com o mesmo prompt de sistema: seguir o formato e o roteiro desse agente é correto e não deve ser penalizado; avalie só a diferença de qualidade, fidelidade a dados verificáveis e completude.` : ""}
 
 PEDIDO:
 ${String(prompt).slice(0, 3000)}
