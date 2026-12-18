@@ -113,4 +113,12 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, base + menu)).toEqual([]);
     expect(runAsserts(r, base + "1. Avançar para a próxima fase\n2. Aprofundar\n3. Revisar critérios").length).toBe(1);
   });
+  it("assert do menu tolerante e com mensagem que lista o que faltou", () => {
+    const sql = readFileSync(join(dir, "20261218182000_adjust_assert_menu_revisao_sistematica.sql"), "utf-8");
+    const r = normalizeAsserts(JSON.parse(sql.match(/asserts = \$a\$([\s\S]*?)\$a\$::jsonb/)![1]));
+    const menu = "1. Avançar para a próxima fase\n2. Aprofundar algum aspecto\n3. Revisar critérios ou estratégia\n4. Gerar o checklist PRISMA\n5. Orientar a redação da seção de Métodos";
+    expect(runAsserts(r, "PERGUNTA ESTRUTURADA\n" + menu).filter((i) => i.message.includes("menu"))).toEqual([]);
+    const bad = runAsserts(r, "PERGUNTA ESTRUTURADA\n1. Avançar\n2. Aprofundar\n3. Revisar critérios").filter((i) => i.message.includes("menu"));
+    expect(bad[0].message).toContain("faltando: checklist PRISMA; redação da seção");
+  });
 });

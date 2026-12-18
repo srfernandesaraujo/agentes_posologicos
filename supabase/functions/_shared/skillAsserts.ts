@@ -78,7 +78,7 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
     switch (r.type) {
       case "secoes_obrigatorias": {
         const missing = r.secoes.filter((s) => !t.includes(norm(s)));
-        if (missing.length) push(r.message || `Faltam seções obrigatórias: ${missing.join("; ")}.`);
+        if (missing.length) push(r.message ? `${r.message} (faltando: ${missing.join("; ")})` : `Faltam seções obrigatórias: ${missing.join("; ")}.`);
         break;
       }
       case "limite_caracteres": {
