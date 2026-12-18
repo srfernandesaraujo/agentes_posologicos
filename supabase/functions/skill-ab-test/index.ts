@@ -6,6 +6,9 @@ import { runSkillTools, runSkillDataTools, validateAndRepair } from "../_shared/
 import { normalizeAsserts, runAsserts } from "../_shared/skillAsserts.ts";
 import { SKILL_TOOLS } from "../_shared/skillTools.ts";
 import { parseJsonLoose } from "../_shared/skillGenCore.ts";
+import { buildStatsBlock } from "../_shared/statsAnalysis.ts";
+import { buildTurmaBlock } from "../_shared/turmaAnalysis.ts";
+import { searchPubmed, formatPubmedForPrompt } from "../_shared/pubmedSearch.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -75,8 +78,15 @@ Deno.serve(async (req) => {
 
 ${toolsBlock}` : ""}`;
 
+    // Enriquecimento que o chat faz por agente (números calculados por código), igual para as duas respostas.
+    let userMsg = String(prompt);
+    try {
+      if (scoped.length === 1 && scoped[0] === "especialista-pubmed") userMsg += `\n\n<PUBMED_ARTICLES_CONTEXT>\n${formatPubmedForPrompt(await searchPubmed(userMsg, 8))}\n</PUBMED_ARTICLES_CONTEXT>`; // no chat a busca é traduzida do português; aqui escreva o pedido em inglês
+      if (scoped.length === 1 && scoped[0] === "analise-estatistica") userMsg += buildStatsBlock([], userMsg);
+      if (scoped.length === 1 && scoped[0] === "analisador-turma") userMsg += buildTurmaBlock(userMsg);
+    } catch (e) { console.warn("skill-ab-test: bloco calculado indisponível:", (e as Error).message); }
     const ask = (system: string) => callWithFallback(admin, keys, {
-      systemPrompt: system, messages: [{ role: "user", content: String(prompt) }], temperature: 0.3, mode: "text", maxTokens: 12000, timeoutMs: 90000,
+      systemPrompt: system, messages: [{ role: "user", content: userMsg }], temperature: 0.3, mode: "text", maxTokens: 12000, timeoutMs: 90000,
     });
     const [without, withSkill] = await Promise.all([ask(baseSystem), ask(withSkillSystem)]);
     if (!without?.ok || !withSkill?.ok) return json({ error: `Falha ao gerar respostas: ${without?.errorText || withSkill?.errorText || "sem resposta"}` }, 502);

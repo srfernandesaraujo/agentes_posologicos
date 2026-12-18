@@ -133,26 +133,35 @@ export function analyzeTurma(t: Table, opts: { passRatio?: number; truncated?: b
   return { rows: t.rows.length, idColumn: nameCol?.name ?? null, columns, freqColumn: freqCol?.name ?? null, students, groups, classMeanPct: classMean, classSdPct: classSd, correlations, warnings, text: L.join("\n") };
 }
 
-/**
- * Procura, no texto da mensagem, os blocos "[Arquivo: nome]\n<csv>" que o chat anexa e analisa cada um.
- * Devolve o bloco para o agente ou "" quando não há tabela de notas utilizável.
- */
-export function buildTurmaBlock(input: string): string {
-  const out: string[] = [];
+/** Procura os blocos "[Arquivo: nome]\n<csv>" que o chat anexa e devolve cada um como tabela (arquivos não tabulares são ignorados). */
+export function extractTables(input: string): { name: string; table: Table; truncated: boolean }[] {
+  const out: { name: string; table: Table; truncated: boolean }[] = [];
   const re = /\[(?:Arquivo|Conteúdo do arquivo): ([^\]\n]+)\]\n([\s\S]*?)(?=\n\n\[(?:Arquivo|Conteúdo do arquivo)|$)/g;
   for (const m of input.matchAll(re)) {
     const name = m[1];
     if (!/\.(csv|tsv|txt)$/i.test(name)) continue;
-    const truncated = /\[\.\.\. (?:arquivo |conteúdo )?truncado/i.test(m[2]);
+    const truncated = /\[\.\.\. ?(?:arquivo |conteúdo |mensagem )?truncad[oa]/i.test(m[2]);
     try {
       // Texto que o chat anexa depois do arquivo (conversas anexadas) entra como parágrafo à parte: só segue quem repete o separador do cabeçalho.
       const parts = m[2].replace(/\n\[\.\.\.[^\n]*$/, "").split(/\n[ \t]*\n/);
       const sep = /[;\t,|]/.exec(parts[0].split("\n")[0] ?? "")?.[0];
       const body = parts.filter((p, i) => i === 0 || (sep && (p.split("\n")[0] ?? "").includes(sep))).join("\n");
       const grid: Cell[][] = parseCsv(body);
-      const res = analyzeTurma(toTable(grid), { truncated });
-      if (res) out.push(`Arquivo "${name}":\n${res.text}`);
+      out.push({ name, table: toTable(grid), truncated });
     } catch { /* arquivo não tabular: ignora */ }
+  }
+  return out;
+}
+
+/**
+ * Procura, no texto da mensagem, os blocos "[Arquivo: nome]\n<csv>" que o chat anexa e analisa cada um.
+ * Devolve o bloco para o agente ou "" quando não há tabela de notas utilizável.
+ */
+export function buildTurmaBlock(input: string): string {
+  const out: string[] = [];
+  for (const f of extractTables(input)) {
+    const res = analyzeTurma(f.table, { truncated: f.truncated });
+    if (res) out.push(`Arquivo "${f.name}":\n${res.text}`);
   }
   if (!out.length) return "";
   return `\n\n<ANALISE_TURMA_CALCULADA>\nOs números abaixo foram calculados por código a partir dos arquivos enviados. Use-os exatamente como estão no relatório; não recalcule nem altere. Se algo que o usuário pediu não está aqui, diga que precisa ser conferido nos dados originais.\n${out.join("\n\n")}\n</ANALISE_TURMA_CALCULADA>`;

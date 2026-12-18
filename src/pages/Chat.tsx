@@ -470,6 +470,21 @@ export default function Chat() {
         if (!rid) throw new Error("Erro ao criar sala");
       }
 
+      // Agentes que trabalham em fases sobre uma planilha: o arquivo é limpo após o envio e o histórico só guarda "📎 nome",
+      // então a mensagem seguinte ("SIM" na fase 2, perguntas de acompanhamento) perderia os dados. Guardamos o último arquivo da sala e o reenviamos.
+      let inputToSend = fullInput;
+      const slugForData = !isCustom ? (builtInAgent as any)?.slug : null;
+      if (rid && (slugForData === "analise-estatistica" || slugForData === "analisador-turma")) {
+        const dataKey = `chatDataFile:${rid}`;
+        try {
+          if (textFileContext.includes("[Arquivo:")) sessionStorage.setItem(dataKey, textFileContext.slice(0, 60000));
+          else {
+            const prev = sessionStorage.getItem(dataKey);
+            if (prev) inputToSend = fullInput + prev;
+          }
+        } catch { /* sessionStorage indisponível ou cheio: segue sem reenviar */ }
+      }
+
       if (isCustom && !hasFreeAccess && balance < CUSTOM_AGENT_INTERACTION_COST) {
         throw new Error("Créditos insuficientes!");
       }
@@ -507,7 +522,7 @@ export default function Chat() {
         },
         body: JSON.stringify({
           agentId: actualAgentId,
-          input: fullInput,
+          input: inputToSend,
           conversationHistory,
           isCustomAgent: !!isCustom,
           creditCost: hasFreeAccess ? 0 : cost,

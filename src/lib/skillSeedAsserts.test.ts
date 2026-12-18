@@ -121,4 +121,24 @@ describe("asserts das skills seed", () => {
     const bad = runAsserts(r, "PERGUNTA ESTRUTURADA\n1. Avançar\n2. Aprofundar\n3. Revisar critérios").filter((i) => i.message.includes("menu"));
     expect(bad[0].message).toContain("faltando: checklist PRISMA; redação da seção");
   });
+  it("lote 5 (estatística): plano sem resultados, p com 3 casas, só ```chart", () => {
+    const r = rules("analise-estatistica-numeros-calculados");
+    const fase1 = "RESUMO DOS DADOS RECEBIDOS\n| Variável | Tipo |\n...\n✅ **O plano de análise estatística está aprovado?**";
+    expect(runAsserts(r, fase1)).toEqual([]);
+    expect(runAsserts(r, "RESUMO DOS DADOS RECEBIDOS\nO teste deu p = 0,012\n✅ plano de análise aprovado?").length).toBe(1);
+    expect(runAsserts(r, "RESUMO DOS DADOS RECEBIDOS\n| a |").length).toBe(1);
+    const fase2 = "TESTES DE NORMALIDADE\np = 0,031\n⚠️ ALERTAS METODOLÓGICOS\n📝 TEMPLATE PARA SEÇÃO\n5. Adaptar resultados para revista internacional\n```chart\n{}\n```";
+    expect(runAsserts(r, fase2)).toEqual([]);
+    expect(runAsserts(r, fase2.replace("p = 0,031", "p = 0,03124")).length).toBe(1);
+    expect(runAsserts(r, fase2 + "\n```\nx\n```").length).toBe(1);
+    expect(runAsserts(r, "TESTES DE NORMALIDADE\np < 0,001").length).toBe(2);
+  });
+  it("lote 5 (PubMed): seções, link, sem fator de impacto numérico, menu", () => {
+    const r = rules("pubmed-analise-bibliografica-fiel");
+    const ok = "ANÁLISE BIBLIOGRÁFICA ESPECIALIZADA\nPERGUNTA DE PESQUISA\nARTIGOS MAIS RELEVANTES\nhttps://pubmed.ncbi.nlm.nih.gov/12345678/\nSÍNTESE INTEGRATIVA\nRECOMENDAÇÃO DE LEITURA PRIORITÁRIA\nLIMITAÇÕES E GAPS\nSUGESTÕES PARA APROFUNDAMENTO\n1. Refinar a busca";
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, ok + "\nA revista tem fator de impacto de 12,5.").length).toBe(1);
+    expect(runAsserts(r, ok.replace("https://pubmed.ncbi.nlm.nih.gov/12345678/", "")).length).toBe(1);
+    expect(runAsserts(r, "ANÁLISE BIBLIOGRÁFICA ESPECIALIZADA\nARTIGOS MAIS RELEVANTES").length).toBeGreaterThanOrEqual(2);
+  });
 });

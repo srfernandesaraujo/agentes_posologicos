@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "npm:fflate@0.8.2";
 import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
 import { buildTurmaBlock } from "../_shared/turmaAnalysis.ts";
+import { buildStatsBlock } from "../_shared/statsAnalysis.ts";
 import { buildSkillsContext, validateAndRepair, loadAgentSkillConfig } from "../_shared/skillRouter.ts";
 
 const corsHeaders = {
@@ -7103,6 +7104,14 @@ Deno.serve(async (req) => {
       // Analisador de Turma: estatística, mapa de lacunas, risco e grupos calculados por código (o modelo só interpreta).
       if (builtInAgent.slug === "analisador-turma") {
         try { enrichedInput += buildTurmaBlock(input); } catch (e) { console.warn("turma analysis error:", (e as Error).message); }
+      }
+
+      // Análise Estatística: descritivas, normalidade, testes e correlações calculados por código sobre a planilha (a fase 2 não reenvia o arquivo: o histórico entra na busca).
+      if (builtInAgent.slug === "analise-estatistica") {
+        try {
+          const prior = (conversationHistory || []).filter((m: any) => m?.role === "user").map((m: any) => (typeof m.content === "string" ? m.content : ""));
+          enrichedInput += buildStatsBlock(prior, input);
+        } catch (e) { console.warn("stats analysis error:", (e as Error).message); }
       }
 
       // Inject user memory context (silent personalization)
