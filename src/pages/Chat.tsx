@@ -417,7 +417,7 @@ export default function Chat() {
           if (isTextBased) {
             // Read text files directly as context
             const content = await f.text();
-            textFileContext += `\n\n[Arquivo: ${f.name}]\n${content.substring(0, 15000)}`;
+            textFileContext += `\n\n[Arquivo: ${f.name}]\n${content.substring(0, 15000)}${content.length > 15000 ? "\n[... arquivo truncado: só os primeiros 15000 caracteres foram enviados]" : ""}`;
           } else if (isSpreadsheet) {
             textFileContext += `\n\n[Arquivo Excel anexado: ${f.name} (${(f.size / 1024).toFixed(1)}KB) - Converta para CSV para melhor processamento]`;
           } else {

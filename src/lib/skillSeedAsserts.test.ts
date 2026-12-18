@@ -18,7 +18,7 @@ function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
 
 describe("asserts das skills seed", () => {
   const all = files.flatMap((f) => loadAsserts(readFileSync(join(dir, f), "utf-8")));
-  it("encontrou skills", () => expect(all.length).toBeGreaterThanOrEqual(10));
+  it("encontrou skills", () => expect(all.length).toBeGreaterThanOrEqual(11));
   it.each(all.map((a) => [a.slug, a.rules] as const))("%s: todas as regras são válidas", (_slug, rules) => {
     expect(normalizeAsserts(rules)).toHaveLength(rules.length);
   });
@@ -81,5 +81,10 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(pac, "**Queixa Principal (QP):** dor")).toHaveLength(1);
     expect(runAsserts(pac, "Oi doutor, vim porque estou com dor no peito.")).toEqual([]);
     expect(runAsserts(pac, "FEEDBACK DA SIMULAÇÃO CLÍNICA\nDados coletados")).toHaveLength(1);
+  });
+  it("analisador de turma: relatório completo", () => {
+    const r = rules("analise-de-turma-com-numeros-calculados");
+    expect(runAsserts(r, "RELATÓRIO EXECUTIVO DE SAÚDE DA TURMA\nVISÃO GERAL MAPA DE LACUNAS ALERTA DE RISCO MATRIZ DE AGRUPAMENTO ESTRATÉGICO PLANO DE ADAPTAÇÃO DA PRÓXIMA AULA PRESCRIÇÃO PEDAGÓGICA IMEDIATA")).toEqual([]);
+    expect(runAsserts(r, "RELATÓRIO EXECUTIVO DE SAÚDE DA TURMA\nVISÃO GERAL")).toHaveLength(1);
   });
 });

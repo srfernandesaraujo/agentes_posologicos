@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "npm:fflate@0.8.2";
 import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
+import { buildTurmaBlock } from "../_shared/turmaAnalysis.ts";
 import { buildSkillsContext, validateAndRepair, loadAgentSkillConfig } from "../_shared/skillRouter.ts";
 
 const corsHeaders = {
@@ -7098,6 +7099,11 @@ Deno.serve(async (req) => {
         : (builtInAgent.slug === "super-agente" ? SUPER_AGENT_BASE_PROMPT : (AGENT_PROMPTS[builtInAgent.slug] || DEFAULT_PROMPT));
       let systemPrompt = basePrompt + GLOBAL_TABLE_INSTRUCTION;
       let enrichedInput = input;
+
+      // Analisador de Turma: estatística, mapa de lacunas, risco e grupos calculados por código (o modelo só interpreta).
+      if (builtInAgent.slug === "analisador-turma") {
+        try { enrichedInput += buildTurmaBlock(input); } catch (e) { console.warn("turma analysis error:", (e as Error).message); }
+      }
 
       // Inject user memory context (silent personalization)
       try {
