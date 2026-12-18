@@ -39,6 +39,22 @@ export async function runSkillTools(
   }
 }
 
+export type AgentSkillConfig = { mode: "auto" | "selected" | "off"; skillIds: string[] };
+
+/** Lê o modo de skills e as skills vinculadas de um agente (nativo ou personalizado). Falha = comportamento padrão (auto). */
+export async function loadAgentSkillConfig(
+  admin: SupabaseClient, agentType: "native" | "custom", agentId: string, rawMode?: string | null,
+): Promise<AgentSkillConfig> {
+  const mode = rawMode === "selected" || rawMode === "off" ? rawMode : "auto";
+  if (mode !== "selected") return { mode, skillIds: [] };
+  try {
+    const { data } = await admin.from("agent_library_skills").select("skill_id").eq("agent_type", agentType).eq("agent_id", agentId);
+    return { mode, skillIds: (data || []).map((r: any) => r.skill_id) };
+  } catch (_) {
+    return { mode: "auto", skillIds: [] };
+  }
+}
+
 export async function buildSkillsContext(
   admin: SupabaseClient,
   opts: {
@@ -47,11 +63,15 @@ export async function buildSkillsContext(
     allowGeneration?: boolean;
     /** Recebe os validadores (em código) das skills escolhidas, para conferir a resposta final. */
     out?: { validators: string[] };
+    /** Configuração por agente (aba Skills do editor): auto = biblioteca toda; selected = só as vinculadas; off = nenhuma. */
+    skillConfig?: AgentSkillConfig;
   },
 ): Promise<string> {
   try {
     const input = (opts.input || "").trim();
     if (input.length < MIN_INPUT_CHARS) return "";
+    const skillMode = opts.skillConfig?.mode || "auto";
+    if (skillMode === "off") return "";
 
     let { data: rows, error: rowsErr } = await admin
       .from("library_skills")
@@ -60,9 +80,12 @@ export async function buildSkillsContext(
     if (rowsErr) { // coluna "tools" ainda não migrada: segue sem ferramentas em vez de desligar as skills
       ({ data: rows } = await admin.from("library_skills").select("id, slug, name, description, agent_slugs, tools:id, validators:id").eq("status", "approved") as any);
     }
+    const allowedIds = new Set(opts.skillConfig?.skillIds || []);
     const catalog = (rows || []).filter(
-      (s: any) => !s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug),
+      (s: any) => (!s.agent_slugs || s.agent_slugs.length === 0 || s.agent_slugs.includes(opts.agentSlug))
+        && (skillMode !== "selected" || allowedIds.has(s.id)),
     );
+    if (skillMode === "selected" && catalog.length === 0) return "";
     // Arquivos de apoio por skill (divulgação progressiva: o roteador vê só caminho + "quando carregar").
     const filesBySkill = new Map<string, Array<{ path: string; content: string; hint: string }>>();
     if (catalog.length) {
@@ -74,7 +97,7 @@ export async function buildSkillsContext(
         filesBySkill.set(f.skill_id, arr);
       }
     }
-    const autoGen = opts.allowGeneration !== false && Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
+    const autoGen = opts.allowGeneration !== false && skillMode === "auto" && Deno.env.get("SKILLS_AUTO_GENERATE") !== "off";
     if (catalog.length === 0 && !autoGen) return "";
 
     const keys = await getOrderedKeysWithAdminFallback(admin, opts.userId, { excludeProviders: ["anthropic"] });

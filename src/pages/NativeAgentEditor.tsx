@@ -10,12 +10,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, Bot, Wand2, FileText, MessageSquare, Settings2, Eye } from "lucide-react";
+import { ArrowLeft, Bot, Wand2, FileText, MessageSquare, Settings2, Eye, Cpu, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { DocumentManager } from "@/components/agents/DocumentManager";
 import { AutoFineTuningPanel } from "@/components/agents/AutoFineTuningPanel";
 import { VoicePicker } from "@/components/agents/VoicePicker";
 import { DEFAULT_VOICE_ID } from "@/lib/elevenLabsVoices";
+import { LLM_PROVIDERS } from "@/hooks/useApiKeys";
+import { AgentLibrarySkillsPanel } from "@/components/agents/AgentLibrarySkillsPanel";
 
 export default function NativeAgentEditor() {
   const { agentId } = useParams<{ agentId: string }>();
@@ -36,6 +38,9 @@ export default function NativeAgentEditor() {
   const [voiceId, setVoiceId] = useState(DEFAULT_VOICE_ID);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [temperature, setTemperature] = useState(0.5);
+  // "default" = padrao do sistema (sem override de provedor/modelo)
+  const [provider, setProvider] = useState<string>("default");
+  const [model, setModel] = useState<string>("");
   const [simplePrompt, setSimplePrompt] = useState("");
   const [generating, setGenerating] = useState(false);
   const [loadingDefault, setLoadingDefault] = useState(false);
@@ -90,6 +95,11 @@ export default function NativeAgentEditor() {
       setIcon(agent.icon);
       setVoiceId((agent as any).voice_id || DEFAULT_VOICE_ID);
       setTemperature(Number((agent as any).temperature) || 0.5);
+      const savedProvider = (agent as any).provider as string | null;
+      if (savedProvider && LLM_PROVIDERS.some((p) => p.id === savedProvider)) {
+        setProvider(savedProvider);
+        setModel((agent as any).model || "");
+      }
       setInitialized(true);
 
       const dbPrompt = (agent as any).system_prompt || "";
@@ -134,9 +144,31 @@ export default function NativeAgentEditor() {
     }
   };
 
+  const availableModels: string[] = (() => {
+    const p = LLM_PROVIDERS.find((pp) => pp.id === provider);
+    return p ? [...p.models] : [];
+  })();
+
+  const handleSaveModel = async () => {
+    if (provider !== "default" && !model) {
+      toast.error("Escolha o modelo");
+      return;
+    }
+    try {
+      await updateMutation.mutateAsync(
+        provider === "default"
+          ? { provider: null, model: null, temperature }
+          : { provider, model, temperature },
+      );
+      toast.success("Modelo salvo!");
+    } catch {
+      toast.error("Erro ao salvar");
+    }
+  };
+
   const handleSavePrompt = async () => {
     try {
-      await updateMutation.mutateAsync({ system_prompt: systemPrompt, temperature });
+      await updateMutation.mutateAsync({ system_prompt: systemPrompt });
       setUsingHardcodedDefault(false);
       toast.success("Prompt salvo!");
     } catch {
@@ -236,6 +268,8 @@ export default function NativeAgentEditor() {
               {[
                 { id: "geral", label: "Visão Geral", icon: Bot },
                 { id: "documentos", label: "Documentos", icon: FileText },
+                { id: "skills", label: "Skills", icon: Zap },
+                { id: "modelo", label: "Modelo", icon: Cpu },
                 { id: "prompt", label: "Prompt", icon: Settings2 },
               ].map((item) => (
                 <button
@@ -306,16 +340,65 @@ export default function NativeAgentEditor() {
                 <DocumentManager agentId={agentId!} />
               )}
 
-              {configTab === "prompt" && (
+              {configTab === "skills" && agentId && (
+                <AgentLibrarySkillsPanel agentType="native" agentId={agentId} />
+              )}
+
+              {configTab === "modelo" && (
                 <>
+                  <p className="text-xs text-white/40">
+                    Provedor e modelo usados por este agente quando o usuário (ou a conta administradora) tem chave desse provedor.
+                    Se não houver chave ou o modelo falhar, o sistema usa o padrão automaticamente.
+                  </p>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-white/70">Provedor</label>
+                    <Select value={provider} onValueChange={(v) => { setProvider(v); setModel(""); }}>
+                      <SelectTrigger className="border-white/10 bg-white/[0.05] text-white">
+                        <SelectValue placeholder="Selecione o provedor" />
+                      </SelectTrigger>
+                      <SelectContent className="border-white/10 bg-[hsl(220,25%,10%)] text-white">
+                        <SelectItem value="default">Padrão do sistema</SelectItem>
+                        {LLM_PROVIDERS.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {provider !== "default" && (
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium text-white/70">Modelo</label>
+                      <Select value={model} onValueChange={setModel}>
+                        <SelectTrigger className="border-white/10 bg-white/[0.05] text-white">
+                          <SelectValue placeholder="Selecione o modelo" />
+                        </SelectTrigger>
+                        <SelectContent className="border-white/10 bg-[hsl(220,25%,10%)] text-white">
+                          {availableModels.map((m) => (
+                            <SelectItem key={m} value={m}>{m}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-white/70">
                       Temperatura: {temperature}
                     </label>
                     <Slider value={[temperature]} onValueChange={([v]) => setTemperature(v)} min={0} max={1} step={0.1} className="mt-2" />
-                    <p className="mt-1 text-xs text-white/30">0 = direto e previsível, 1 = criativo e variado</p>
+                    <p className="mt-1 text-xs text-white/30">
+                      0 = direto e previsível, 1 = criativo e variado. Só é aplicada quando um provedor/modelo é escolhido acima.
+                    </p>
                   </div>
 
+                  <Button onClick={handleSaveModel} disabled={updateMutation.isPending} className="bg-[hsl(14,90%,58%)] hover:bg-[hsl(14,90%,52%)] text-white">
+                    Salvar
+                  </Button>
+                </>
+              )}
+
+              {configTab === "prompt" && (
+                <>
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="block text-sm font-medium text-white/70">System Prompt</label>

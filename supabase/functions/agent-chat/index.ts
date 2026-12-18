@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "npm:fflate@0.8.2";
 import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
-import { buildSkillsContext, validateAndRepair } from "../_shared/skillRouter.ts";
+import { buildSkillsContext, validateAndRepair, loadAgentSkillConfig } from "../_shared/skillRouter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7048,6 +7048,21 @@ Deno.serve(async (req) => {
       .eq("id", agentId)
       .single();
 
+    // Configuracao definida pelo admin no editor do agente nativo (aba Modelo / Skills).
+    // Consulta separada e tolerante: se as colunas ainda nao existirem, segue com o comportamento padrao.
+    let nativeCfg: { provider?: string | null; model?: string | null; skills_mode?: string | null } = {};
+    if (builtInAgent) {
+      try {
+        const { data: cfg } = await createClient(supabaseUrl, serviceRoleKey)
+          .from("agents").select("provider, model, skills_mode").eq("id", agentId).maybeSingle();
+        if (cfg) nativeCfg = cfg as any;
+      } catch (_) { /* ignore */ }
+    }
+    // provider "lovable" / vazio = padrao do sistema (legado); so vale se for um provedor conhecido e houver modelo.
+    const nativeOverride = (nativeCfg.provider && nativeCfg.model && PROVIDER_ENDPOINTS[nativeCfg.provider])
+      ? { provider: nativeCfg.provider, model: nativeCfg.model, temperature: Number((builtInAgent as any)?.temperature) }
+      : null;
+
     if (builtInAgent) {
       if (builtInAgent.slug === "super-agente") {
         const operationalHelp = getOracleOperationalHelp(input);
@@ -7691,6 +7706,7 @@ Deno.serve(async (req) => {
           input,
           history: conversationHistory,
           out: skillOut,
+          skillConfig: await loadAgentSkillConfig(createClient(supabaseUrl, serviceRoleKey), "native", agentId, nativeCfg.skills_mode),
         });
       } catch (_) { /* ignore */ }
 
@@ -7714,17 +7730,30 @@ Deno.serve(async (req) => {
         if (!allUserKeys || allUserKeys.length === 0) return null;
 
         const sortedKeys = [...allUserKeys].sort((a, b) => {
+          // Provedor escolhido pelo admin para este agente vem primeiro (se o dono tiver chave dele).
+          if (nativeOverride) {
+            if (a.provider === nativeOverride.provider && b.provider !== nativeOverride.provider) return -1;
+            if (b.provider === nativeOverride.provider && a.provider !== nativeOverride.provider) return 1;
+          }
           const aIdx = PROVIDER_PRIORITY_ORDER.indexOf(a.provider);
           const bIdx = PROVIDER_PRIORITY_ORDER.indexOf(b.provider);
           return (aIdx === -1 ? 999 : aIdx) - (bIdx === -1 ? 999 : bIdx);
         });
 
-        for (const userKey of sortedKeys) {
+        // Com modelo definido pelo admin: tenta ele primeiro e, se falhar, o padrao da mesma chave.
+        const attempts = sortedKeys.flatMap((k) =>
+          nativeOverride && k.provider === nativeOverride.provider
+            ? [{ key: k, useOverride: true }, { key: k, useOverride: false }]
+            : [{ key: k, useOverride: false }]);
+
+        for (const { key: userKey, useOverride } of attempts) {
           const provider = userKey.provider;
           const endpoint = PROVIDER_ENDPOINTS[provider];
           if (!endpoint) continue;
 
-          const model = DEFAULT_MODELS_PER_PROVIDER[provider] || "gpt-4o";
+          // Modelo salvo pode ter sido aposentado pelo provedor: se falhar, o laco abaixo cai no padrao.
+          const model = useOverride ? nativeOverride!.model : (DEFAULT_MODELS_PER_PROVIDER[provider] || "gpt-4o");
+          const temperatureField = useOverride && Number.isFinite(nativeOverride!.temperature) ? { temperature: nativeOverride!.temperature } : {};
           const apiKey = await decryptApiKey(userKey.api_key_encrypted);
 
           console.log(`Native agent: trying ${provider} key (priority order)`);
@@ -7739,6 +7768,7 @@ Deno.serve(async (req) => {
                 },
                 body: JSON.stringify({
                   model,
+                  ...temperatureField,
                   max_tokens: 4096,
                   system: systemPrompt,
                   messages: [
@@ -7767,7 +7797,7 @@ Deno.serve(async (req) => {
                   "Content-Type": "application/json",
                   "Authorization": `Bearer ${apiKey}`,
                 },
-                body: JSON.stringify({ model, messages, max_tokens: provider === "google" ? GOOGLE_MAX_TOKENS : DEFAULT_MAX_TOKENS }),
+                body: JSON.stringify({ model, messages, ...temperatureField, max_tokens: provider === "google" ? GOOGLE_MAX_TOKENS : DEFAULT_MAX_TOKENS }),
               });
 
               if (aiResponse.ok) {
@@ -7930,6 +7960,7 @@ ragContext = "\n\n<CONTEXTO_BASE_CONHECIMENTO>\nUse as seguintes fontes de conhe
       finalSystemPrompt += await buildSkillsContext(serviceClient, {
         agentSlug: `custom:${customAgent.id}`, userId: userId || customAgent.user_id || null, input,
         history: conversationHistory, allowGeneration: false, out: skillOut,
+        skillConfig: await loadAgentSkillConfig(serviceClient, "custom", customAgent.id, (customAgent as any).skills_mode),
       });
     } catch (_) { /* ignore */ }
 
