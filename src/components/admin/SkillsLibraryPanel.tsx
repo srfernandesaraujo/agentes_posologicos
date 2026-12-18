@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { SKILL_TOOLS } from "../../../supabase/functions/_shared/skillTools";
 import { normalizeAsserts } from "../../../supabase/functions/_shared/skillAsserts";
 import { DataToolsPanel } from "./DataToolsPanel";
+import { MarkdownField } from "./MarkdownField";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
 const db = supabase as any;
@@ -383,8 +384,8 @@ export function SkillsLibraryPanel() {
                   Tipos: secoes_obrigatorias, limite_caracteres, regex_obrigatorio, regex_proibido, max_ocorrencias, ids_nos_dados. Qualquer regra aceita "quando" (regex: só vale se a resposta casar) e "message". Se falhar, o sistema pede uma correção antes de responder.
                 </p>
               </div>
-              <Textarea rows={12} className="font-mono text-xs" placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"
-                value={editing.instructions_md} onChange={(e) => setEditing({ ...editing, instructions_md: e.target.value })} />
+              <MarkdownField key={`instr-${editing.id}`} rows={12} placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"
+                value={editing.instructions_md} onChange={(v) => setEditing({ ...editing, instructions_md: v })} />
 
               {editing.id && (
                 <div className="rounded-md border border-white/10 p-3 space-y-2">
@@ -449,8 +450,8 @@ export function SkillsLibraryPanel() {
                         onChange={(e) => setFiles(files.map((x, j) => j === i ? { ...x, path: e.target.value } : x))} />
                       <Button size="icon" variant="ghost" onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></Button>
                     </div>
-                    <Textarea rows={5} className="font-mono text-xs" placeholder="Conteúdo do arquivo" value={f.content}
-                      onChange={(e) => setFiles(files.map((x, j) => j === i ? { ...x, content: e.target.value } : x))} />
+                    <MarkdownField key={`${editing.id}-${i}`} rows={8} placeholder="Conteúdo do arquivo" value={f.content}
+                      onChange={(v) => setFiles(files.map((x, j) => j === i ? { ...x, content: v } : x))} />
                   </div>
                 ))}
               </div>
