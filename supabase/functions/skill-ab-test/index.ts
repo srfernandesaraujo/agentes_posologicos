@@ -118,6 +118,7 @@ ${toolsBlock}` : ""}`;
     const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.${agentLabel ? ` As duas vieram do MESMO agente ("${agentLabel}"), com o mesmo prompt de sistema: seguir o formato e o roteiro desse agente é correto e não deve ser penalizado; avalie só a diferença de qualidade, fidelidade a dados verificáveis e completude.` : ""}
 
 ${rulesForJudge}
+DATA DE HOJE: ${new Date().toISOString().slice(0, 10)}. Use-a para julgar prazos e datas: uma resposta que calcula prazos a partir de hoje não está inventando a data, e a que ignora que um prazo já passou tem a falha.\n
 PEDIDO:
 ${String(prompt).slice(0, 3000)}
 
