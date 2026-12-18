@@ -11,6 +11,10 @@ export type AssertRule = { quando?: string } & (
   | { type: "regex_proibido"; pattern: string; flags?: string; message: string }
   | { type: "max_ocorrencias"; pattern: string; flags?: string; max: number; message: string }
   | { type: "ids_nos_dados"; pattern: string; flags?: string; message?: string }
+  /** Soma o grupo 1 de cada ocorrência de `pattern` (dentro de `escopo`, grupo 1, se houver) e compara com `alvo` ou com o grupo 1 de `alvo_pattern`. Sem ocorrências ou sem alvo: não se aplica. */
+  | { type: "soma_igual"; pattern: string; escopo?: string; alvo?: number; alvo_pattern?: string; tolerancia?: number; flags?: string; message: string }
+  /** O número de ocorrências de `pattern` tem que ser igual ao de `pattern_b` (ex.: toda questão tem gabarito). Se nenhuma ocorrer, não se aplica. */
+  | { type: "contagem_igual"; pattern: string; pattern_b: string; flags?: string; message: string }
 );
 
 export interface AssertContext { dataText?: string }
@@ -47,6 +51,14 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
         break;
       case "ids_nos_dados":
         if (safeRegex(r.pattern, r.flags)) out.push({ type: r.type, pattern: r.pattern, flags: r.flags, message: r.message });
+        break;
+      case "soma_igual":
+        if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && (r.escopo === undefined || safeRegex(r.escopo, "i"))
+          && (Number.isFinite(r.alvo) || safeRegex(r.alvo_pattern, "i")))
+          out.push({ type: r.type, pattern: r.pattern, escopo: r.escopo, alvo: Number.isFinite(r.alvo) ? r.alvo : undefined, alvo_pattern: r.alvo_pattern, tolerancia: Number.isFinite(r.tolerancia) ? r.tolerancia : undefined, flags: r.flags, message: r.message });
+        break;
+      case "contagem_igual":
+        if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && safeRegex(r.pattern_b, r.flags)) out.push({ type: r.type, pattern: r.pattern, pattern_b: r.pattern_b, flags: r.flags, message: r.message });
         break;
     }
     if (out.length > before && typeof r0.quando === "string") {
@@ -85,6 +97,28 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
       case "max_ocorrencias": {
         const re = safeRegex(r.pattern, (r.flags || "i").includes("g") ? r.flags : `${r.flags || "i"}g`);
         if (re) { const n = (text.match(re) || []).length; if (n > r.max) push(`${r.message} (encontrado: ${n}; máximo: ${r.max}).`); }
+        break;
+      }
+      case "soma_igual": {
+        const g = (r.flags || "i").includes("g") ? r.flags : `${r.flags || "i"}g`;
+        const re = safeRegex(r.pattern, g);
+        if (!re) break;
+        let region = text;
+        if (r.escopo) { const m = text.match(safeRegex(r.escopo, "i")!); if (!m) break; region = m[1] ?? m[0]; }
+        const nums = [...region.matchAll(re)].map((m) => parseFloat(String(m[1]).replace(",", ".")));
+        if (!nums.length || nums.some((n) => !Number.isFinite(n))) break;
+        let alvo = r.alvo;
+        if (alvo === undefined && r.alvo_pattern) { const m = text.match(safeRegex(r.alvo_pattern, "i")!); if (m) alvo = parseFloat(String(m[1]).replace(",", ".")); }
+        if (alvo === undefined || !Number.isFinite(alvo)) break;
+        const total = nums.reduce((a, b) => a + b, 0);
+        if (Math.abs(total - alvo) > (r.tolerancia ?? 0.01)) push(`${r.message} (soma encontrada: ${String(Math.round(total * 100) / 100).replace(".", ",")}; esperado: ${String(alvo).replace(".", ",")}).`);
+        break;
+      }
+      case "contagem_igual": {
+        const g = (r.flags || "i").includes("g") ? r.flags : `${r.flags || "i"}g`;
+        const a = (text.match(safeRegex(r.pattern, g)!) || []).length;
+        const b = (text.match(safeRegex(r.pattern_b, g)!) || []).length;
+        if (a > 0 && a !== b) push(`${r.message} (encontrado: ${a} contra ${b}).`);
         break;
       }
       case "ids_nos_dados": {

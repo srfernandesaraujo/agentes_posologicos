@@ -44,4 +44,21 @@ describe("skillAsserts", () => {
     expect(runAsserts(rules, "PLANO COMPLETO sem a seção")).toHaveLength(1);
     expect(normalizeAsserts([{ type: "limite_caracteres", max: 5, quando: "([" }])).toEqual([]);
   });
+  it("soma_igual: pesos somam a pontuação total; sem dados, não se aplica", () => {
+    const rules = normalizeAsserts([{
+      type: "soma_igual", quando: "Tabela de Critérios", escopo: "Tabela de Critérios([\\s\\S]*?)(?:Versão|$)",
+      pattern: "\\((\\d+(?:[.,]\\d+)?)\\s*pts\\)", alvo_pattern: "Pontuação total:\\s*(\\d+)", message: "Pesos não somam o total",
+    }]);
+    const ok = "Pontuação total: 10\nTabela de Critérios\n| A (4 pts) |\n| B (3,5 pts) |\n| C (2,5 pts) |\nVersão para o aluno (valor 2 pts)";
+    expect(runAsserts(rules, ok)).toEqual([]);
+    const bad = ok.replace("2,5 pts", "1 pts");
+    expect(runAsserts(rules, bad)[0].message).toContain("8,5");
+    expect(runAsserts(rules, "Tabela de Critérios sem pesos\nPontuação total: 10")).toEqual([]);
+  });
+  it("contagem_igual: toda questão tem gabarito", () => {
+    const rules = normalizeAsserts([{ type: "contagem_igual", pattern: "^###\\s*Quest[aã]o\\s+\\d+", pattern_b: "^\\**Gabarito", flags: "im", message: "Questão sem gabarito" }]);
+    expect(runAsserts(rules, "### Questão 1\n**Gabarito**: A\n### Questão 2\n**Gabarito**: B")).toEqual([]);
+    expect(runAsserts(rules, "### Questão 1\n**Gabarito**: A\n### Questão 2\nsem")).toHaveLength(1);
+    expect(runAsserts(rules, "sem questões")).toEqual([]);
+  });
 });

@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/skillAsserts";
+
+// Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
+// (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
+const dir = join(__dirname, "../../supabase/migrations");
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula)/.test(f));
+
+function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
+  const out: Array<{ slug: string; rules: any[] }> = [];
+  for (const m of sql.matchAll(/INSERT INTO public\.library_skills[\s\S]*?VALUES \(\s*'([a-z0-9-]+)'[\s\S]*?\$(a\d*|ast)\$([\s\S]*?)\$\2\$::jsonb/g)) {
+    out.push({ slug: m[1], rules: JSON.parse(m[3]) });
+  }
+  return out;
+}
+
+describe("asserts das skills seed", () => {
+  const all = files.flatMap((f) => loadAsserts(readFileSync(join(dir, f), "utf-8")));
+  it("encontrou skills", () => expect(all.length).toBeGreaterThanOrEqual(10));
+  it.each(all.map((a) => [a.slug, a.rules] as const))("%s: todas as regras são válidas", (_slug, rules) => {
+    expect(normalizeAsserts(rules)).toHaveLength(rules.length);
+  });
+
+  const rules = (slug: string) => normalizeAsserts(all.find((a) => a.slug === slug)!.rules);
+
+  it("rubricas: soma dos pesos = pontuação total", () => {
+    const ok = "**Pontuação total**: 10\n#### Tabela de Critérios\n| **A** (4 pts) | x |\n| **B** (3 pts) | x |\n| **C** (3 pts) | x |\n#### Alinhamento Curricular\n#### 📄 Versão para o Aluno\nvale 10 pts";
+    expect(runAsserts(rules("rubricas-de-avaliacao-profissional"), ok)).toEqual([]);
+    const bad = ok.replace("(3 pts) | x |\n#### Alin", "(2 pts) | x |\n#### Alin");
+    const issues = runAsserts(rules("rubricas-de-avaliacao-profissional"), bad);
+    expect(issues.some((i) => i.message.includes("soma dos pesos"))).toBe(true);
+  });
+  it("rubricas: acusa seções ausentes e bloco de código", () => {
+    const issues = runAsserts(rules("rubricas-de-avaliacao-profissional"), "#### Tabela de Critérios\n```\n| x |\n```");
+    expect(issues.length).toBeGreaterThanOrEqual(2);
+  });
+  it("questões: gabarito por questão, matriz e proibidas", () => {
+    const r = rules("questoes-de-prova-qualidade");
+    const ok = "### Questão 1 — Lembrar\n**Enunciado**: x\n**🔑 Gabarito**: A\n**💡 Comentário**: y\n### Questão 2 — Aplicar\n**🔑 Gabarito**: B\n**💡 Comentário**: z\n### 📊 Matriz de Cobertura\n| a |";
+    expect(runAsserts(r, ok)).toEqual([]);
+    const bad = "### Questão 1 — Lembrar\nd) Todas as alternativas estão corretas\n**🔑 Gabarito**: A\n**💡 Comentário**: y\n### Questão 2\nsem gabarito";
+    expect(runAsserts(r, bad).length).toBeGreaterThanOrEqual(2);
+  });
+  it("concurso: dupla negação e alternativa proibida", () => {
+    const r = rules("item-writing-concurso");
+    expect(runAsserts(r, "**Questão 1** Não é incorreto afirmar que x. ( ) Certo ( ) Errado\nGabarito: Certo")).toHaveLength(1);
+    expect(runAsserts(r, "**Questão 1** x\nGabarito: A")).toEqual([]);
+  });
+  it("mapas mentais: 4 entregas, limite de flashcards e profundidade", () => {
+    const r = rules("mapas-mentais-e-revisao-espacada");
+    const tree = "🎯 **TEMA**\n┣━━ 📌 **A**\n┃   ┣━━ a1\n┃   ┃   ┣━━ a11\n┃   ┃   ┃   ┣━━ a111\n┃   ┃   ┃   ┃   ┣━━ a1111 (5º nível)";
+    const body = (n: number) => `### Mapa Mental\n${tree}\n### Resumo Esquemático\nx\n### Flashcards\n` + Array.from({ length: n }, (_, i) => `| ${i + 1} | p | r | 🟢 |`).join("\n") + "\n### Revisão Espaçada\n| 1ª | Hoje | mapa | leitura |";
+    const issues = runAsserts(r, body(31)).map((i) => i.message);
+    expect(issues.some((m) => m.includes("30 flashcards"))).toBe(true);
+    expect(issues.some((m) => m.includes("4 níveis"))).toBe(true);
+    expect(runAsserts(r, body(30).replace("┃   ┃   ┃   ┃   ┣━━ a1111 (5º nível)", "")).length).toBe(0);
+  });
+  it("metodologias ativas: roteiro completo e lista com numeração na mesma linha", () => {
+    const r = rules("roteiro-metodologia-ativa-executavel");
+    const ok = "ROTEIRO PEDAGÓGICO EXECUTÁVEL\nCRONOGRAMA\nESTRATÉGIA DE AGRUPAMENTO\nCRITÉRIOS DE AVALIAÇÃO\nFECHAMENTO E CONSOLIDAÇÃO";
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, "ROTEIRO PEDAGÓGICO EXECUTÁVEL\nCRONOGRAMA")).toHaveLength(1);
+    expect(runAsserts(r, "Qual dessas metodologias prefere?\n1.\n**PBL**")).toHaveLength(1);
+  });
+  it("lote 2: tutor, feedback, adaptação, simulador e paciente", () => {
+    const tutor = rules("tutor-farmacologia-resposta-fundamentada");
+    expect(runAsserts(tutor, "Resposta. Para refletir: a? Para aprofundar: b? Para refletir: c?").length).toBe(1);
+    expect(runAsserts(tutor, "⚠️ Essa pergunta não possui resposta nas aulas. texto")).toHaveLength(1);
+    expect(runAsserts(tutor, "⚠️ Essa pergunta não possui resposta nas aulas. texto\n**Referências externas utilizadas:** x")).toEqual([]);
+    const fb = rules("feedback-estruturado-instrumentos");
+    expect(runAsserts(fb, "📋 FEEDBACK ESTRUTURADO\nPontos de Destaque Oportunidades de Desenvolvimento Recomendações Prioritárias Nota metodológica")).toEqual([]);
+    expect(runAsserts(fb, "📋 FEEDBACK ESTRUTURADO\nPontos de Destaque")).toHaveLength(1);
+    const ad = rules("adaptacao-inclusiva-plano-completo");
+    expect(runAsserts(ad, "OBJETIVOS DE APRENDIZAGEM ADAPTADOS apenas")).toHaveLength(1);
+    expect(runAsserts(ad, "OBJETIVOS DE APRENDIZAGEM ADAPTADOS ESTRATÉGIAS PEDAGÓGICAS INCLUSIVAS TECNOLOGIAS ASSISTIVAS PLATAFORMAS DIGITAIS ACESSÍVEIS TIPOS DE MÍDIA CRONOGRAMA ADAPTADO AVALIAÇÃO INCLUSIVA DICAS PRÁTICAS BASE LEGAL")).toEqual([]);
+    const sim = rules("simulacao-clinica-caso-com-erro-oculto");
+    expect(runAsserts(sim, "DOSSIÊ DO PACIENTE\nPRESCRIÇÃO EVOLUÇÃO")).toHaveLength(1);
+    const pac = rules("paciente-virtual-consistencia-e-feedback");
+    expect(runAsserts(pac, "**Queixa Principal (QP):** dor")).toHaveLength(1);
+    expect(runAsserts(pac, "Oi doutor, vim porque estou com dor no peito.")).toEqual([]);
+    expect(runAsserts(pac, "FEEDBACK DA SIMULAÇÃO CLÍNICA\nDados coletados")).toHaveLength(1);
+  });
+});
