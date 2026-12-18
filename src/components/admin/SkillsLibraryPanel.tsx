@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { SKILL_TOOLS } from "../../../supabase/functions/_shared/skillTools";
 import { normalizeAsserts } from "../../../supabase/functions/_shared/skillAsserts";
 import { DataToolsPanel } from "./DataToolsPanel";
-import { MarkdownField } from "./MarkdownField";
+import { SkillExplorer, type ToolInfo } from "./SkillExplorer";
 
 // As tabelas library_skills/library_skill_files ainda não estão em types.ts: cliente sem tipagem.
 const db = supabase as any;
@@ -345,7 +345,7 @@ export function SkillsLibraryPanel() {
       </Dialog>
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editing?.id ? "Editar skill" : "Nova skill"}</DialogTitle></DialogHeader>
           {editing && (
             <div className="space-y-3">
@@ -377,15 +377,17 @@ export function SkillsLibraryPanel() {
                   )}
                 </p>
               </div>
-              <div className="space-y-1">
-                <Textarea rows={5} className="font-mono text-xs" value={assertsText} onChange={(e) => setAssertsText(e.target.value)}
-                  placeholder={'Asserts (JSON, opcional): regras conferidas por código na resposta. Ex.: [{"type":"secoes_obrigatorias","secoes":["Objetivos","Avaliação"]}]'} />
-                <p className="text-[11px] text-white/40">
-                  Tipos: secoes_obrigatorias, limite_caracteres, regex_obrigatorio, regex_proibido, max_ocorrencias, ids_nos_dados. Qualquer regra aceita "quando" (regex: só vale se a resposta casar) e "message". Se falhar, o sistema pede uma correção antes de responder.
-                </p>
-              </div>
-              <MarkdownField key={`instr-${editing.id}`} rows={12} placeholder="Instruções (SKILL.md): passo a passo, regras, procedimentos…"
-                value={editing.instructions_md} onChange={(v) => setEditing({ ...editing, instructions_md: v })} />
+              <SkillExplorer
+                skillName={editing.name}
+                instructions={editing.instructions_md} onInstructions={(v) => setEditing({ ...editing, instructions_md: v })}
+                files={files} onFiles={setFiles}
+                assertsText={assertsText} onAsserts={setAssertsText}
+                tools={toolsText.split(",").map((x) => x.trim()).filter(Boolean).map((name): ToolInfo => {
+                  const t = (SKILL_TOOLS as any)[name];
+                  if (t) return { name, kind: "cálculo", title: t.title, description: t.description, params: t.params.map((p: any) => `${p.label}${p.unit ? ` (${p.unit})` : ""}: ${p.description}`) };
+                  return dataToolNames.includes(name) ? { name, kind: "dados", description: "Consulta HTTP configurada em Ferramentas de dados." } : { name, kind: "desconhecida" };
+                })}
+              />
 
               {editing.id && (
                 <div className="rounded-md border border-white/10 p-3 space-y-2">
@@ -435,26 +437,6 @@ export function SkillsLibraryPanel() {
                   )}
                 </div>
               )}
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium flex items-center gap-1.5"><FileText className="h-4 w-4" /> Arquivos de apoio</span>
-                  <Button size="sm" variant="outline" onClick={() => setFiles([...files, { path: "", content: "", sort_order: files.length }])}>
-                    <Plus className="h-3.5 w-3.5 mr-1" /> Arquivo
-                  </Button>
-                </div>
-                {files.map((f, i) => (
-                  <div key={i} className="rounded-md border border-white/10 p-2 space-y-2">
-                    <div className="flex gap-2">
-                      <Input placeholder="caminho (ex.: referencias/formulas.md)" value={f.path}
-                        onChange={(e) => setFiles(files.map((x, j) => j === i ? { ...x, path: e.target.value } : x))} />
-                      <Button size="icon" variant="ghost" onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></Button>
-                    </div>
-                    <MarkdownField key={`${editing.id}-${i}`} rows={8} placeholder="Conteúdo do arquivo" value={f.content}
-                      onChange={(v) => setFiles(files.map((x, j) => j === i ? { ...x, content: v } : x))} />
-                  </div>
-                ))}
-              </div>
 
               <div className="flex flex-wrap gap-2 justify-end pt-2">
                 {editing.status === "approved" && (
