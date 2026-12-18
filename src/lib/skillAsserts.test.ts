@@ -62,3 +62,29 @@ describe("skillAsserts", () => {
     expect(runAsserts(rules, "sem questões")).toEqual([]);
   });
 });
+
+describe("numeros_da_origem e palavras_declaradas", () => {
+  const rule = (extra: object) => normalizeAsserts([{ type: "numeros_da_origem", message: "Números inventados", ...extra }]);
+  it("aceita número igual em português e inglês e acusa valor trocado", () => {
+    const r = rule({ inicio: "Tradução", fim: "Notas" });
+    const user = "A redução foi de 12,5% (p = 0,03) em 1.250 pacientes";
+    expect(runAsserts(r, "Tradução\nReduction of 12.5% (p = 0.03) in 1,250 patients\nNotas", { userText: user })).toEqual([]);
+    const bad = runAsserts(r, "Tradução\nReduction of 15.2% (p = 0.03) in 1,250 patients\nNotas 99", { userText: user });
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("15.2");
+    expect(bad[0].message).not.toContain("99"); // fora da região
+  });
+  it("ignora números pequenos e a lista de ignorar; sem texto do usuário não se aplica", () => {
+    const r = rule({ ignorar: ["200"] });
+    expect(runAsserts(r, "Bio de 200 palavras, 3 projetos", { userText: "dados" })).toEqual([]);
+    expect(runAsserts(r, "Mais de 40 publicações", { userText: "dados" })).toHaveLength(1);
+    expect(runAsserts(r, "Mais de 40 publicações", {})).toEqual([]);
+  });
+  it("palavras declaradas batem com a contagem real", () => {
+    const r = normalizeAsserts([{ type: "palavras_declaradas", inicio: "Tradução", fim: "Notas", pattern: "Limite de palavras[^\\n]*?(\\d+) palavras", message: "Contagem errada" }]);
+    const body = Array.from({ length: 100 }, (_, i) => `word${i}`).join(" ");
+    expect(runAsserts(r, `Tradução\n${body}\nNotas\nLimite de palavras | ✅ | 100 palavras`)).toEqual([]);
+    expect(runAsserts(r, `Tradução\n${body}\nNotas\nLimite de palavras | ✅ | 150 palavras`)).toHaveLength(1);
+    expect(runAsserts(r, `Tradução\n${body}\nNotas`)).toEqual([]);
+  });
+});

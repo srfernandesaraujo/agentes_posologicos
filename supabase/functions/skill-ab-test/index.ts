@@ -97,7 +97,7 @@ ${toolsBlock}` : ""}`;
     const repaired = await validateAndRepair(admin, user.id, validatorNames, withSkill.output!, String(prompt), { asserts: rules, dataText: dataRes.dataText });
     const withText = repaired.output;
     // Conferência objetiva das regras da skill nas duas respostas (a "sem skill" nunca é corrigida).
-    const violations = (text: string) => runAsserts(rules, text, { dataText: dataRes.dataText }).map((i: any) => String(i.message || i)).slice(0, 8);
+    const violations = (text: string) => runAsserts(rules, text, { dataText: dataRes.dataText, userText: String(prompt) }).map((i: any) => String(i.message || i)).slice(0, 8);
     const violWith = violations(withText), violWithout = violations(without.output!);
 
     // Juiz às cegas: sorteia quem é A e quem é B.

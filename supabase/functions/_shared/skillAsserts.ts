@@ -15,9 +15,13 @@ export type AssertRule = { quando?: string } & (
   | { type: "soma_igual"; pattern: string; escopo?: string; alvo?: number; alvo_pattern?: string; tolerancia?: number; flags?: string; message: string }
   /** O número de ocorrências de `pattern` tem que ser igual ao de `pattern_b` (ex.: toda questão tem gabarito). Se nenhuma ocorrer, não se aplica. */
   | { type: "contagem_igual"; pattern: string; pattern_b: string; flags?: string; message: string }
+  /** Os números da resposta (ou da região entre `inicio` e `fim`) têm que existir no texto escrito pelo usuário (tradução não muda valor; narrativa não inventa contagem). Números de `ignorar` e com menos de `min_digitos` dígitos não contam. Sem texto do usuário (arquivo anexado, por exemplo): não se aplica. */
+  | { type: "numeros_da_origem"; inicio?: string; fim?: string; ignorar?: string[]; min_digitos?: number; message: string }
+  /** A contagem de palavras declarada na resposta (grupo 1 de `pattern`) tem que bater com as palavras reais da região entre `inicio` e `fim`. */
+  | { type: "palavras_declaradas"; inicio: string; fim: string; pattern: string; tolerancia_pct?: number; message: string }
 );
 
-export interface AssertContext { dataText?: string }
+export interface AssertContext { dataText?: string; userText?: string }
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const MAX_PATTERN = 300;
@@ -60,11 +64,41 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
       case "contagem_igual":
         if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && safeRegex(r.pattern_b, r.flags)) out.push({ type: r.type, pattern: r.pattern, pattern_b: r.pattern_b, flags: r.flags, message: r.message });
         break;
+      case "numeros_da_origem":
+        if (typeof r.message === "string" && (r.inicio === undefined || safeRegex(r.inicio)) && (r.fim === undefined || safeRegex(r.fim)))
+          out.push({ type: r.type, inicio: r.inicio, fim: r.fim, ignorar: Array.isArray(r.ignorar) ? r.ignorar.filter((x: any) => typeof x === "string").slice(0, 30) : undefined, min_digitos: Number.isFinite(r.min_digitos) ? r.min_digitos : undefined, message: r.message });
+        break;
+      case "palavras_declaradas":
+        if (typeof r.message === "string" && safeRegex(r.inicio) && safeRegex(r.fim) && safeRegex(r.pattern))
+          out.push({ type: r.type, inicio: r.inicio, fim: r.fim, pattern: r.pattern, tolerancia_pct: Number.isFinite(r.tolerancia_pct) ? r.tolerancia_pct : undefined, message: r.message });
+        break;
     }
     if (out.length > before && typeof r0.quando === "string") {
       if (safeRegex(r0.quando)) out[out.length - 1].quando = r0.quando;
       else out.pop(); // condição inválida: descarta a regra em vez de aplicá-la sempre
     }
+  }
+  return out;
+}
+
+/** Região do texto entre o primeiro `inicio` e o primeiro `fim` depois dele (sem `inicio`, o texto todo; sem `fim`, até o final). */
+function regionOf(text: string, inicio?: string, fim?: string): string | null {
+  if (!inicio) return text;
+  const mi = safeRegex(inicio)?.exec(text);
+  if (!mi) return null;
+  const from = mi.index + mi[0].length;
+  const rest = text.slice(from);
+  const mf = fim ? safeRegex(fim)?.exec(rest) : null;
+  return mf ? rest.slice(0, mf.index) : rest;
+}
+/** Números como "12,5", "1.234" ou "0.05" viram uma forma única ("12.5", "1234", "0.05") para comparar português com inglês. */
+export function numberTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\d+(?:[.,]\d+)*/g)) {
+    let t = m[0];
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(t)) t = t.replace(/[.,]/g, ""); // separador de milhar
+    else t = t.replace(",", ".");
+    out.push(t.replace(/^0+(?=\d)/, ""));
   }
   return out;
 }
@@ -119,6 +153,33 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
         const a = (text.match(safeRegex(r.pattern, g)!) || []).length;
         const b = (text.match(safeRegex(r.pattern_b, g)!) || []).length;
         if (a > 0 && a !== b) push(`${r.message} (encontrado: ${a} contra ${b}).`);
+        break;
+      }
+      case "numeros_da_origem": {
+        if (!ctx.userText) break;
+        const region = regionOf(text, r.inicio, r.fim);
+        if (!region) break;
+        const have = new Set(numberTokens(ctx.userText));
+        const skip = new Set((r.ignorar || []).flatMap((x) => numberTokens(x)));
+        const minD = r.min_digitos ?? 2;
+        const bad = new Set<string>();
+        for (const tok of numberTokens(region)) {
+          const intPart = tok.split(".")[0];
+          if (skip.has(tok) || (!tok.includes(".") && intPart.length < minD) || have.has(tok)) continue;
+          bad.add(tok);
+        }
+        if (bad.size) push(`${r.message} (números sem origem no texto do usuário: ${[...bad].slice(0, 8).join("; ")}).`);
+        break;
+      }
+      case "palavras_declaradas": {
+        const region = regionOf(text, r.inicio, r.fim);
+        const claim = safeRegex(r.pattern, "i")?.exec(text);
+        if (!region || !claim) break;
+        const claimed = parseInt(String(claim[1]).replace(/[.\s]/g, ""), 10);
+        if (!Number.isFinite(claimed)) break;
+        const real = (region.replace(/[*_#>|`]/g, " ").match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
+        const tol = Math.max(3, Math.round(real * ((r.tolerancia_pct ?? 3) / 100)));
+        if (Math.abs(real - claimed) > tol) push(`${r.message} (declarado: ${claimed}; contagem real: ${real}).`);
         break;
       }
       case "ids_nos_dados": {

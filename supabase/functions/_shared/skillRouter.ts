@@ -240,13 +240,13 @@ ${toolsBlock}` : ""}`;
  */
 export async function validateAndRepair(
   admin: SupabaseClient, userId: string | null, names: string[], output: string, userText?: string,
-  extra?: { asserts?: AssertRule[]; dataText?: string },
+  extra?: { asserts?: AssertRule[]; dataText?: string; userTextComplete?: boolean },
 ): Promise<{ output: string; issues: number; fixed: boolean }> {
   try {
     const rules = extra?.asserts || [];
     if ((!names.length && !rules.length) || !output.trim()) return { output, issues: 0, fixed: false };
     const ctx = { userText };
-    const check = async (text: string) => [...await runValidators(names, text, ctx), ...runAsserts(rules, text, { dataText: extra?.dataText })];
+    const check = async (text: string) => [...await runValidators(names, text, ctx), ...runAsserts(rules, text, { dataText: extra?.dataText, userText: extra?.userTextComplete === false ? undefined : userText })];
     const issues = await check(output);
     if (!issues.length) return { output, issues: 0, fixed: false };
     const keys = await getOrderedKeysWithAdminFallback(admin, userId, { excludeProviders: ["anthropic"] });

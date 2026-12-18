@@ -141,4 +141,46 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, ok.replace("https://pubmed.ncbi.nlm.nih.gov/12345678/", "")).length).toBe(1);
     expect(runAsserts(r, "ANÁLISE BIBLIOGRÁFICA ESPECIALIZADA\nARTIGOS MAIS RELEVANTES").length).toBeGreaterThanOrEqual(2);
   });
+  it("lote 6: revisor de artigo (soma do score, tetos, indicadores inventados)", () => {
+    const r = rules("parecer-de-revisao-pontuacao-coerente");
+    const secs = "PARECER DE REVISÃO ACADÊMICA\nANÁLISE IMRAD\nCHECKLIST METODOLÓGICO\nPergunta de pesquisa clara ✅ Delineamento adequado ✅ Amostra justificada ❌ Critérios de inclusão ✅ Análise estatística coerente ✅ Limitações discutidas ❌ Conflito de interesses ✅\nANÁLISE DE ESCRITA\nSUGESTÃO DE REVISTAS\nPLANO DE REVISÃO PRIORIZADO\nGerar carta de submissão (cover letter)";
+    const score = (total: string) => `1) SCORE DE PUBLICABILIDADE: ${total}/100\nDistribuição: Estrutura 16/20 | Metodologia 18/25 | Resultados 14/20 | Discussão 15/20 | Escrita 11/15\n`;
+    expect(runAsserts(r, score("74") + secs)).toEqual([]);
+    const bad = runAsserts(r, score("80") + secs);
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("soma");
+    expect(runAsserts(r, score("74").replace("16/20", "26/20") + secs).length).toBeGreaterThanOrEqual(1);
+    expect(runAsserts(r, score("74") + secs + "\nPLoS ONE, fator de impacto 3,7").length).toBe(1);
+    expect(runAsserts(r, score("74") + secs + "\nRevista X, Qualis A1").length).toBe(1);
+  });
+  it("lote 6: tradutor (números idênticos, contagem de palavras)", () => {
+    const r = rules("traducao-academica-fiel");
+    const user = "Reduziu a pressão em 12,5% (p = 0,03) em 1.250 pacientes.";
+    const mk = (body: string, n: number) => `### 📝 Tradução\n${body}\n---\n### 🔬 Notas Terminológicas\n| Termo Original | Tradução |\n### ✅ Análise de Conformidade\n| Limite de palavras | ✅ | ${n} palavras |\n### 💡 Sugestões de Melhoria\n1. Revisar outra seção`;
+    const good = "It reduced blood pressure by 12.5% (p = 0.03) in 1,250 patients.";
+    expect(runAsserts(r, mk(good, 12), { userText: user })).toEqual([]);
+    const bad = runAsserts(r, mk(good.replace("12.5", "15.2"), 12), { userText: user });
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("15.2");
+    expect(runAsserts(r, mk(good, 40), { userText: user })).toHaveLength(1);
+  });
+  it("lote 6: narrativa Lattes (números só dos dados, sem exagero)", () => {
+    const r = rules("narrativa-academica-fiel-aos-dados");
+    const data = "Doutorado em 2015 na USP; coordenei o projeto de 2018 a 2021; orientei 4 alunos";
+    const ok = "NARRATIVA ACADÊMICA PROFISSIONAL\nFORMATO: Memorial. Concluí o doutorado em 2015 e coordenei projeto entre 2018 e 2021.\nGerar versão em outro formato";
+    expect(runAsserts(r, ok, { userText: data })).toEqual([]);
+    expect(runAsserts(r, ok + " Publiquei mais de 30 artigos.", { userText: data })).toHaveLength(1);
+    expect(runAsserts(r, ok + " Sou referência nacional na área.", { userText: data })).toHaveLength(1);
+    expect(runAsserts(r, ok + " Publiquei mais de 30 artigos.", {})).toEqual([]); // anexo (PDF): não confere
+  });
+  it("lote 6: editais (seções, números do edital, estimativa, status)", () => {
+    const r = rules("esqueleto-de-projeto-aderente-ao-edital");
+    const edital = "Duração de até 24 meses; valor máximo de R$ 150.000,00";
+    const sec = (extra: string) => `ESQUELETO DE PROJETO – PRONTO PARA SUBMISSÃO\nEDITAL ANALISADO: ${extra}\nJUSTIFICATIVA E RELEVÂNCIA\nMATRIZ DE OBJETIVOS\nESTRUTURA METODOLÓGICA\nCRONOGRAMA\nORÇAMENTO (estimativa a validar)\nMATRIZ DE CONFORMIDADE\n| Duração | Atende |\n1. Refinar justificativa`;
+    expect(runAsserts(r, sec("duração 24 meses, teto R$ 150.000,00"), { userText: edital })).toEqual([]);
+    const bad = runAsserts(r, sec("duração 36 meses"), { userText: edital });
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("36");
+    expect(runAsserts(r, sec("duração 24 meses").replace("(estimativa a validar)", ""), { userText: edital })).toHaveLength(1);
+  });
 });
