@@ -7040,7 +7040,9 @@ Deno.serve(async (req) => {
     }
 
     // Check if it's a built-in agent
-    const { data: builtInAgent } = await supabase
+    // Service role: a coluna agents.system_prompt so e legivel por admin (REVOKE SELECT por coluna),
+    // entao o cliente do usuario nao consegue le-la. O prompt nunca e devolvido ao front por aqui.
+    const { data: builtInAgent } = await createClient(supabaseUrl, serviceRoleKey)
       .from("agents")
       .select("slug, system_prompt, temperature")
       .eq("id", agentId)
