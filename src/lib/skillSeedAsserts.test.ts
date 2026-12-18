@@ -104,4 +104,13 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(rt, "MAPA CONCEITUAL\nAUTORES E OBRAS SEMINAIS\nAutores de Referência\n⚠️ Verifique a existência dos dados\nESTRATÉGIA DE BUSCA\nESTRUTURA PROPOSTA")).toEqual([]);
     expect(runAsserts(rt, "MAPA CONCEITUAL\nAutores de Referência\nESTRATÉGIA DE BUSCA")).toHaveLength(2);
   });
+  it("ajuste da revisão sistemática: menu de continuidade com as 5 opções", () => {
+    const sql = readFileSync(join(dir, "20261218181000_adjust_skill_revisao_sistematica_menu_prospero.sql"), "utf-8");
+    const m = sql.match(/asserts = \$a\$([\s\S]*?)\$a\$::jsonb/)!;
+    const r = normalizeAsserts(JSON.parse(m[1]));
+    const menu = "1. Avançar para a próxima fase\n2. Aprofundar algum aspecto\n3. Revisar critérios ou estratégia\n4. Gerar checklist PRISMA completo\n5. Orientar sobre redação da seção de métodos";
+    const base = "PERGUNTA ESTRUTURADA\nCRITÉRIOS DE ELEGIBILIDADE\nESTRATÉGIA DE BUSCA\nOs resultados devem ser validados com as buscas reais\nPROSPERO\n";
+    expect(runAsserts(r, base + menu)).toEqual([]);
+    expect(runAsserts(r, base + "1. Avançar para a próxima fase\n2. Aprofundar\n3. Revisar critérios").length).toBe(1);
+  });
 });
