@@ -42,6 +42,7 @@ Deno.serve(async (req) => {
     // Skill de UM agente só: as duas respostas usam o prompt real desse agente, para medir apenas o que a skill acrescenta.
     let baseSystem = BASE_SYSTEM;
     let agentLabel = "";
+    let agentRules = ""; // prompt do agente, repassado ao juiz para ele saber quais limitações o agente deve respeitar
     const scoped = ((skill as any).agent_slugs || []) as string[];
     if (scoped.length === 1) {
       try {
@@ -56,7 +57,7 @@ Deno.serve(async (req) => {
             });
             if (r.ok) agentPrompt = String((await r.json())?.prompt || "").trim();
           }
-          if (agentPrompt) { baseSystem = agentPrompt; agentLabel = (ag as any).name; }
+          if (agentPrompt) { baseSystem = agentPrompt; agentLabel = (ag as any).name; agentRules = agentPrompt; }
         }
       } catch (e) { console.warn("skill-ab-test: prompt do agente indisponível:", (e as Error).message); }
     }
@@ -101,8 +102,12 @@ ${toolsBlock}` : ""}`;
     // para o juiz não tomar um corte de avaliação por um defeito da resposta.
     const JUDGE_MAX_CHARS = 30000;
     const clip = (t: string) => t.length > JUDGE_MAX_CHARS ? `${t.slice(0, JUDGE_MAX_CHARS)}\n[... TRECHO FINAL OMITIDO SÓ NA AVALIAÇÃO: a resposta original continua; NÃO a trate como incompleta ou cortada]` : t;
+    const rulesForJudge = agentRules
+      ? `\nREGRAS DO AGENTE (prompt original, trecho). Respeitar as limitações dele é obrigatório: uma resposta que as quebra (por exemplo, acrescentar conteúdo quando o agente manda se basear "exclusivamente" no que o usuário forneceu, ou inventar dados) tem uma falha, mesmo que o acréscimo pareça útil; e a que as cumpre não deve perder pontos por ser mais enxuta.\n<<<\n${agentRules.slice(0, 6000)}\n>>>\n`
+      : "";
     const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.${agentLabel ? ` As duas vieram do MESMO agente ("${agentLabel}"), com o mesmo prompt de sistema: seguir o formato e o roteiro desse agente é correto e não deve ser penalizado; avalie só a diferença de qualidade, fidelidade a dados verificáveis e completude.` : ""}
 
+${rulesForJudge}
 PEDIDO:
 ${String(prompt).slice(0, 3000)}
 
