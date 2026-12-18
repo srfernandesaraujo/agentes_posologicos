@@ -6,7 +6,7 @@ import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/s
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -18,7 +18,7 @@ function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
 
 describe("asserts das skills seed", () => {
   const all = files.flatMap((f) => loadAsserts(readFileSync(join(dir, f), "utf-8")));
-  it("encontrou skills", () => expect(all.length).toBeGreaterThanOrEqual(11));
+  it("encontrou skills", () => expect(all.length).toBeGreaterThanOrEqual(15));
   it.each(all.map((a) => [a.slug, a.rules] as const))("%s: todas as regras são válidas", (_slug, rules) => {
     expect(normalizeAsserts(rules)).toHaveLength(rules.length);
   });
@@ -86,5 +86,22 @@ describe("asserts das skills seed", () => {
     const r = rules("analise-de-turma-com-numeros-calculados");
     expect(runAsserts(r, "RELATÓRIO EXECUTIVO DE SAÚDE DA TURMA\nVISÃO GERAL MAPA DE LACUNAS ALERTA DE RISCO MATRIZ DE AGRUPAMENTO ESTRATÉGICO PLANO DE ADAPTAÇÃO DA PRÓXIMA AULA PRESCRIÇÃO PEDAGÓGICA IMEDIATA")).toEqual([]);
     expect(runAsserts(r, "RELATÓRIO EXECUTIVO DE SAÚDE DA TURMA\nVISÃO GERAL")).toHaveLength(1);
+  });
+  it("lote 4 (pesquisa): amostral, revisão sistemática, escrita e referencial", () => {
+    const am = rules("amostra-calculo-auditavel");
+    const okAm = "Cenário identificado: x\nParâmetros utilizados | informado pelo usuário\nSubstituição passo a passo\nResultado\nInterpretação";
+    expect(runAsserts(am, okAm)).toEqual([]);
+    expect(runAsserts(am, "Cenário identificado: x\nParâmetros utilizados | valor")).toHaveLength(2);
+    expect(runAsserts(am, "Arredondei para baixo o n")).toHaveLength(1);
+    const rs = rules("revisao-sistematica-prisma-grade");
+    expect(runAsserts(rs, "1. PERGUNTA ESTRUTURADA\nCRITÉRIOS DE ELEGIBILIDADE\nESTRATÉGIA DE BUSCA\nOs resultados devem ser validados com as buscas reais nas bases\nPROSPERO")).toEqual([]);
+    expect(runAsserts(rs, "PERGUNTA ESTRUTURADA\nESTRATÉGIA DE BUSCA")).toHaveLength(2);
+    expect(runAsserts(rs, "| Certeza geral | ⊕⊕⊕◯ |")).toHaveLength(1);
+    const ec = rules("escrita-cientifica-revisao-fiel");
+    expect(runAsserts(ec, "DIAGNÓSTICO DO MANUSCRITO\nEstrutura IMRAD ... Rigor metodológico\nRESUMO PONTOS FORTES PRIORIDADES DE REVISÃO")).toEqual([]);
+    expect(runAsserts(ec, "DIAGNÓSTICO DO MANUSCRITO\nEstrutura IMRAD")).toHaveLength(1);
+    const rt = rules("referencial-teorico-sem-referencia-inventada");
+    expect(runAsserts(rt, "MAPA CONCEITUAL\nAUTORES E OBRAS SEMINAIS\nAutores de Referência\n⚠️ Verifique a existência dos dados\nESTRATÉGIA DE BUSCA\nESTRUTURA PROPOSTA")).toEqual([]);
+    expect(runAsserts(rt, "MAPA CONCEITUAL\nAutores de Referência\nESTRATÉGIA DE BUSCA")).toHaveLength(2);
   });
 });

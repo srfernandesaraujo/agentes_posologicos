@@ -543,8 +543,248 @@ const calcU25: SkillTool = {
 };
 function sexParamU25(): ToolParam { return { name: "sexo", label: "sexo", type: "enum", options: ["M", "F"], description: "sexo biológico: M ou F" }; }
 
+// ---- Tamanho amostral ------------------------------------------------------------------------------
+// Fórmulas clássicas (aproximação normal), as mesmas do agente "Mestre em Cálculo Amostral": Cohen (1988); Fleiss, Levin & Paik (2003);
+// Schoenfeld (1983). O Z vem do quantil exato da normal (algoritmo AS241 de Wichura), não de tabela arredondada.
+
+/** Quantil da normal padrão (AS241, precisão ~1e-16). p entre 0 e 1, exclusive. */
+export function zQuantile(p: number): number {
+  if (!(p > 0 && p < 1)) return NaN;
+  const q = p - 0.5;
+  if (Math.abs(q) <= 0.425) {
+    const r = 0.180625 - q * q;
+    return q * (((((((r * 2509.0809287301226727 + 33430.575583588128105) * r + 67265.770927008700853) * r + 45921.953931549871457) * r + 13731.693765509461125) * r + 1971.5909503065514427) * r + 133.14166789178437745) * r + 3.387132872796366608)
+      / (((((((r * 5226.495278852545925 + 28729.085735721942674) * r + 39307.89580009271061) * r + 21213.794301586595867) * r + 5394.1960214247511077) * r + 687.1870074920579083) * r + 42.313330701600911252) * r + 1);
+  }
+  let r = q < 0 ? p : 1 - p;
+  r = Math.sqrt(-Math.log(r));
+  let val: number;
+  if (r <= 5) {
+    r -= 1.6;
+    val = (((((((r * 7.7454501427834140764e-4 + 0.0227238449892691845833) * r + 0.24178072517745061177) * r + 1.27045825245236838258) * r + 3.64784832476320460504) * r + 5.7694972214606914055) * r + 4.6303378461565452959) * r + 1.42343711074968357734)
+      / (((((((r * 1.05075007164441684324e-9 + 5.475938084995344946e-4) * r + 0.0151986665636164571966) * r + 0.14810397642748007459) * r + 0.68976733498510000455) * r + 1.6763848301838038494) * r + 2.05319162663775882187) * r + 1);
+  } else {
+    r -= 5;
+    val = (((((((r * 2.01033439929228813265e-7 + 2.71155556874348757815e-5) * r + 0.0012426609473880784386) * r + 0.026532189526576123093) * r + 0.29656057182850489123) * r + 1.7848265399172913358) * r + 5.4637849111641143699) * r + 6.6579046435011037772)
+      / (((((((r * 2.04426310338993978564e-15 + 1.4215117583164458887e-7) * r + 1.8463183175100546818e-5) * r + 7.868691311456132591e-4) * r + 0.0148753612908506148525) * r + 0.13692988092273580531) * r + 0.59983220655588793769) * r + 1);
+  }
+  return q < 0 ? -val : val;
+}
+
+interface SampleOpts { alfaPct: number; poderPct?: number; caudas: "bicaudal" | "unicaudal" }
+const zAlfa = (o: SampleOpts) => zQuantile(1 - (o.caudas === "unicaudal" ? o.alfaPct / 100 : o.alfaPct / 200));
+const zPoder = (o: SampleOpts) => zQuantile(o.poderPct! / 100);
+
+export function nProportionEstimate(p: number, d: number, alfaPct: number, popN?: number): { n: number; nAdj: number | null; z: number } {
+  const z = zQuantile(1 - alfaPct / 200);
+  const n = (z * z * p * (1 - p)) / (d * d);
+  return { n, z, nAdj: popN && popN > 1 ? n / (1 + (n - 1) / popN) : null };
+}
+export function nTwoProportions(p1: number, p2: number, o: SampleOpts): number {
+  const pb = (p1 + p2) / 2;
+  const a = zAlfa(o) * Math.sqrt(2 * pb * (1 - pb)) + zPoder(o) * Math.sqrt(p1 * (1 - p1) + p2 * (1 - p2));
+  return (a * a) / ((p1 - p2) ** 2);
+}
+export function nTwoMeans(delta: number, sd: number, o: SampleOpts): number { return (2 * sd * sd * (zAlfa(o) + zPoder(o)) ** 2) / (delta * delta); }
+export function nPairedMeans(delta: number, sdDiff: number, o: SampleOpts): number { return ((zAlfa(o) + zPoder(o)) ** 2 * sdDiff * sdDiff) / (delta * delta); }
+export function nCorrelation(r: number, o: SampleOpts): number { const c = 0.5 * Math.log((1 + r) / (1 - r)); return ((zAlfa(o) + zPoder(o)) / c) ** 2 + 3; }
+export function eventsSchoenfeld(hr: number, o: SampleOpts, k = 1): number { return ((1 + k) ** 2 * (zAlfa(o) + zPoder(o)) ** 2) / (k * Math.log(hr) ** 2); }
+
+const SP = {
+  alfa: { name: "alfa_pct", label: "nível de significância α (%)", type: "number", unit: "%", min: 0.1, max: 20, description: "α em porcentagem: 5 para 5%, 1 para 1%" } as ToolParam,
+  poder: { name: "poder_pct", label: "poder estatístico (%)", type: "number", unit: "%", min: 50, max: 99.9, description: "poder (1−β) em porcentagem: 80 para 80%, 90 para 90%" } as ToolParam,
+  caudas: { name: "caudas", label: "teste", type: "enum", options: ["bicaudal", "unicaudal"], description: "bicaudal (padrão) ou unicaudal; só informe unicaudal se o usuário pedir" } as ToolParam,
+  perdas: { name: "perdas_pct", label: "perdas esperadas (%)", type: "number", unit: "%", min: 0, max: 80, description: "taxa de perdas/recusas esperada em porcentagem (opcional)" } as ToolParam,
+  aloc: { name: "razao_alocacao", label: "razão de alocação n2/n1", type: "number", min: 0.1, max: 10, description: "n2/n1; 1 para grupos iguais (opcional, padrão 1)" } as ToolParam,
+};
+const sampleOpts = (p: Record<string, any>): SampleOpts => ({ alfaPct: p.alfa_pct, poderPct: p.poder_pct, caudas: p.caudas === "unicaudal" ? "unicaudal" : "bicaudal" });
+const sampleHeader = (o: SampleOpts) => `Z(α) = ${fmt(zAlfa(o), 4)} (${o.caudas}); Z(poder) = ${fmt(zPoder(o), 4)}`;
+
+/** Aplica alocação desigual e perdas ao n por grupo (1:1). Devolve linhas de resultado. */
+function twoGroupResults(n11: number, p: Record<string, any>): { results: string[]; warnings: string[]; notes: string[] } {
+  const k = has(p.razao_alocacao) ? p.razao_alocacao : 1;
+  const results: string[] = [];
+  const warnings: string[] = [];
+  const base = Math.ceil(n11);
+  results.push(`n por grupo (alocação 1:1, sem perdas) = ${fmt(n11, 2)} → ${base}`);
+  let n1 = n11, n2 = n11;
+  if (k !== 1) {
+    n1 = (n11 * (1 + k) ** 2) / (4 * k); n2 = k * n1;
+    results.push(`Alocação ${fmt(k, 2)}:1 → n1 = ${Math.ceil(n1)}, n2 = ${Math.ceil(n2)}`);
+    warnings.push("Para comparar proporções, o ajuste de alocação desigual (1+k)²/(4k) é uma aproximação; confirme em software se a razão for muito diferente de 1.");
+  }
+  let f1 = Math.ceil(n1), f2 = Math.ceil(n2);
+  if (has(p.perdas_pct) && p.perdas_pct > 0) {
+    f1 = Math.ceil(f1 / (1 - p.perdas_pct / 100)); f2 = Math.ceil(f2 / (1 - p.perdas_pct / 100));
+    results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: n1 = ${f1}, n2 = ${f2}`);
+  }
+  results.push(`**Total final = ${f1 + f2}** (grupo 1: ${f1}; grupo 2: ${f2})`);
+  if (base < 30) warnings.push("n por grupo abaixo de 30: a aproximação normal é frágil; considere métodos exatos ou t de Student.");
+  return { results, warnings, notes: [] };
+}
+
+const calcAmostraProporcao: SkillTool = {
+  name: "calc_amostra_proporcao", title: "Tamanho amostral: estimar uma proporção/prevalência",
+  description: "Calcula n para estimar uma proporção (prevalência) com margem de erro, com correção opcional de população finita.",
+  params: [
+    { name: "p_esperada_pct", label: "prevalência esperada (%)", type: "number", unit: "%", min: 0.1, max: 99.9, description: "prevalência esperada em %. Se o usuário disser 'não sei', use 50 (conservador) só se ele pedir" },
+    { name: "margem_erro_pp", label: "margem de erro (pontos percentuais)", type: "number", unit: "pp", min: 0.1, max: 50, description: "precisão desejada em pontos percentuais (5 para ±5%)" },
+    { ...SP.alfa, description: "α em %: 5 equivale a 95% de confiança" },
+    { name: "populacao_n", label: "população-alvo (N)", type: "number", min: 2, max: 1e9, description: "tamanho da população finita, se conhecida (opcional)" },
+    SP.perdas,
+  ],
+  missing: (p) => need(p, [["p_esperada_pct", "prevalência esperada"], ["margem_erro_pp", "margem de erro"], ["alfa_pct", "nível de significância α"]]),
+  run(p) {
+    const r = nProportionEstimate(p.p_esperada_pct / 100, p.margem_erro_pp / 100, p.alfa_pct, p.populacao_n);
+    const results = [`Z(1−α/2) = ${fmt(r.z, 4)}`, `n (população infinita) = ${fmt(r.n, 2)} → ${Math.ceil(r.n)}`];
+    let final = Math.ceil(r.nAdj ?? r.n);
+    if (r.nAdj !== null) results.push(`Correção de população finita (N = ${p.populacao_n}): n = ${fmt(r.nAdj, 2)} → ${final}`);
+    if (has(p.perdas_pct) && p.perdas_pct > 0) { final = Math.ceil(final / (1 - p.perdas_pct / 100)); results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: ${final}`); }
+    results.push(`**Tamanho amostral final = ${final}**`);
+    return { ok: true, results, warnings: [], formula: "n = Z(1−α/2)² · p(1−p) / d²; população finita: n' = n / (1 + (n−1)/N) (Cochran; Kish, 1965)" };
+  },
+};
+
+const calcAmostraMedia: SkillTool = {
+  name: "calc_amostra_media", title: "Tamanho amostral: estimar uma média",
+  description: "Calcula n para estimar uma média com margem de erro, dado o desvio-padrão esperado.",
+  params: [
+    { name: "desvio_padrao", label: "desvio-padrão esperado", type: "number", min: 1e-9, max: 1e9, description: "desvio-padrão esperado (σ), na unidade da variável" },
+    { name: "margem_erro", label: "margem de erro (d)", type: "number", min: 1e-9, max: 1e9, description: "margem de erro desejada, na unidade da variável" },
+    SP.alfa, SP.perdas,
+  ],
+  missing: (p) => need(p, [["desvio_padrao", "desvio-padrão esperado"], ["margem_erro", "margem de erro"], ["alfa_pct", "nível de significância α"]]),
+  run(p) {
+    const z = zQuantile(1 - p.alfa_pct / 200);
+    const n = (z * z * p.desvio_padrao ** 2) / (p.margem_erro ** 2);
+    const results = [`Z(1−α/2) = ${fmt(z, 4)}`, `n = ${fmt(n, 2)} → ${Math.ceil(n)}`];
+    let final = Math.ceil(n);
+    if (has(p.perdas_pct) && p.perdas_pct > 0) { final = Math.ceil(final / (1 - p.perdas_pct / 100)); results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: ${final}`); }
+    results.push(`**Tamanho amostral final = ${final}**`);
+    return { ok: true, results, warnings: final < 30 ? ["n abaixo de 30: use a distribuição t em vez da normal."] : [], formula: "n = Z(1−α/2)² · σ² / d²" };
+  },
+};
+
+const calcAmostraDuasProporcoes: SkillTool = {
+  name: "calc_amostra_duas_proporcoes", title: "Tamanho amostral: comparar duas proporções independentes",
+  description: "Calcula n por grupo para comparar duas proporções (p1 vs p2), com alocação e perdas opcionais.",
+  params: [
+    { name: "p1_pct", label: "proporção no grupo 1 (%)", type: "number", unit: "%", min: 0.1, max: 99.9, description: "proporção esperada no grupo de referência/controle, em %" },
+    { name: "p2_pct", label: "proporção no grupo 2 (%)", type: "number", unit: "%", min: 0.1, max: 99.9, description: "proporção esperada no grupo de comparação, em %" },
+    SP.alfa, SP.poder, SP.caudas, SP.aloc, SP.perdas,
+  ],
+  missing: (p) => need(p, [["p1_pct", "proporção do grupo 1"], ["p2_pct", "proporção do grupo 2"], ["alfa_pct", "nível de significância α"], ["poder_pct", "poder estatístico"]]),
+  run(p) {
+    if (p.p1_pct === p.p2_pct) return { ok: false, error: "p1 e p2 iguais: não há efeito a detectar." };
+    const o = sampleOpts(p);
+    const n11 = nTwoProportions(p.p1_pct / 100, p.p2_pct / 100, o);
+    const g = twoGroupResults(n11, p);
+    return { ok: true, results: [sampleHeader(o), ...g.results], warnings: g.warnings, formula: "n por grupo = [Z(1−α/2)·√(2·p̄·q̄) + Z(1−β)·√(p1·q1 + p2·q2)]² / (p1−p2)², p̄ = (p1+p2)/2 (Fleiss, Levin & Paik, 2003)" };
+  },
+};
+
+const calcAmostraDuasMedias: SkillTool = {
+  name: "calc_amostra_duas_medias", title: "Tamanho amostral: comparar duas médias independentes",
+  description: "Calcula n por grupo para comparar duas médias, a partir da diferença mínima relevante e do desvio-padrão (ou do d de Cohen).",
+  params: [
+    { name: "diferenca", label: "diferença mínima relevante (Δ)", type: "number", min: 1e-9, max: 1e9, description: "diferença entre as médias a detectar (Δ), na unidade da variável" },
+    { name: "desvio_padrao", label: "desvio-padrão comum", type: "number", min: 1e-9, max: 1e9, description: "desvio-padrão comum esperado (σ)" },
+    { name: "d_cohen", label: "d de Cohen", type: "number", min: 0.01, max: 5, description: "tamanho de efeito d = Δ/σ, informe só se o usuário não der Δ e σ" },
+    SP.alfa, SP.poder, SP.caudas, SP.aloc, SP.perdas,
+  ],
+  missing: (p) => [...need(p, [["alfa_pct", "nível de significância α"], ["poder_pct", "poder estatístico"]]), ...(has(p.d_cohen) || (has(p.diferenca) && has(p.desvio_padrao)) ? [] : ["diferença mínima relevante e desvio-padrão (ou d de Cohen)"])],
+  run(p) {
+    const o = sampleOpts(p);
+    const delta = has(p.d_cohen) && !(has(p.diferenca) && has(p.desvio_padrao)) ? p.d_cohen : p.diferenca;
+    const sd = has(p.d_cohen) && !(has(p.diferenca) && has(p.desvio_padrao)) ? 1 : p.desvio_padrao;
+    const n11 = nTwoMeans(delta, sd, o);
+    const g = twoGroupResults(n11, p);
+    return { ok: true, results: [sampleHeader(o), `d de Cohen = ${fmt(delta / sd, 3)}`, ...g.results], warnings: g.warnings, formula: "n por grupo = 2·σ²·[Z(1−α/2) + Z(1−β)]² / Δ² (equivale a 2·[Z+Z]²/d²)" };
+  },
+};
+
+const calcAmostraPareada: SkillTool = {
+  name: "calc_amostra_pareada", title: "Tamanho amostral: médias pareadas (antes e depois)",
+  description: "Calcula n de pares para comparar médias pareadas, dado o desvio-padrão das diferenças.",
+  params: [
+    { name: "diferenca", label: "diferença média esperada (Δ)", type: "number", min: 1e-9, max: 1e9, description: "diferença média esperada entre as duas medidas" },
+    { name: "desvio_padrao_dif", label: "desvio-padrão das diferenças", type: "number", min: 1e-9, max: 1e9, description: "desvio-padrão das diferenças pareadas (σd)" },
+    SP.alfa, SP.poder, SP.caudas, SP.perdas,
+  ],
+  missing: (p) => need(p, [["diferenca", "diferença média esperada"], ["desvio_padrao_dif", "desvio-padrão das diferenças"], ["alfa_pct", "nível de significância α"], ["poder_pct", "poder estatístico"]]),
+  run(p) {
+    const o = sampleOpts(p);
+    const n = nPairedMeans(p.diferenca, p.desvio_padrao_dif, o);
+    let final = Math.ceil(n);
+    const results = [sampleHeader(o), `n = ${fmt(n, 2)} → ${final} pares`];
+    if (has(p.perdas_pct) && p.perdas_pct > 0) { final = Math.ceil(final / (1 - p.perdas_pct / 100)); results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: ${final}`); }
+    results.push(`**Tamanho amostral final = ${final} pares**`);
+    return { ok: true, results, warnings: final < 30 ? ["n abaixo de 30: a aproximação normal é frágil; use o t pareado."] : [], formula: "n = [Z(1−α/2) + Z(1−β)]² · σd² / Δ²" };
+  },
+};
+
+const calcAmostraCorrelacao: SkillTool = {
+  name: "calc_amostra_correlacao", title: "Tamanho amostral: testar uma correlação",
+  description: "Calcula n para detectar uma correlação r (transformação Z de Fisher).",
+  params: [
+    { name: "r_esperado", label: "correlação esperada (r)", type: "number", min: 0.01, max: 0.99, description: "módulo da correlação esperada (0,10 pequena, 0,30 média, 0,50 grande, convenção de Cohen)" },
+    SP.alfa, SP.poder, SP.caudas, SP.perdas,
+  ],
+  missing: (p) => need(p, [["r_esperado", "correlação esperada"], ["alfa_pct", "nível de significância α"], ["poder_pct", "poder estatístico"]]),
+  run(p) {
+    const o = sampleOpts(p);
+    const n = nCorrelation(p.r_esperado, o);
+    let final = Math.ceil(n);
+    const results = [sampleHeader(o), `C = ${fmt(0.5 * Math.log((1 + p.r_esperado) / (1 - p.r_esperado)), 4)}`, `n = ${fmt(n, 2)} → ${final}`];
+    if (has(p.perdas_pct) && p.perdas_pct > 0) { final = Math.ceil(final / (1 - p.perdas_pct / 100)); results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: ${final}`); }
+    results.push(`**Tamanho amostral final = ${final}**`);
+    return { ok: true, results, warnings: [], formula: "n = [(Z(1−α/2) + Z(1−β)) / C]² + 3, C = 0,5·ln[(1+r)/(1−r)] (Fisher)" };
+  },
+};
+
+const calcAmostraSobrevida: SkillTool = {
+  name: "calc_amostra_sobrevida", title: "Tamanho amostral: sobrevida (eventos de Schoenfeld)",
+  description: "Calcula o número de eventos necessários para detectar um hazard ratio e, se informada a proporção de eventos esperada, o tamanho amostral total.",
+  params: [
+    { name: "hazard_ratio", label: "hazard ratio a detectar", type: "number", min: 0.05, max: 20, description: "hazard ratio esperado (HR), diferente de 1" },
+    { name: "proporcao_eventos_pct", label: "proporção de eventos esperada (%)", type: "number", unit: "%", min: 1, max: 100, description: "proporção de participantes que terão o evento no seguimento, em % (opcional)" },
+    SP.alfa, SP.poder, SP.caudas, SP.aloc, SP.perdas,
+  ],
+  missing: (p) => need(p, [["hazard_ratio", "hazard ratio"], ["alfa_pct", "nível de significância α"], ["poder_pct", "poder estatístico"]]),
+  run(p) {
+    if (p.hazard_ratio === 1) return { ok: false, error: "HR igual a 1: não há efeito a detectar." };
+    const o = sampleOpts(p);
+    const k = has(p.razao_alocacao) ? p.razao_alocacao : 1;
+    const d = eventsSchoenfeld(p.hazard_ratio, o, k);
+    const events = Math.ceil(d);
+    const results = [sampleHeader(o), `Eventos necessários = ${fmt(d, 2)} → ${events}`];
+    const warnings: string[] = [];
+    if (has(p.proporcao_eventos_pct)) {
+      let tot = Math.ceil(events / (p.proporcao_eventos_pct / 100));
+      results.push(`Total de participantes (eventos ÷ ${fmt(p.proporcao_eventos_pct, 1)}%) = ${tot}`);
+      if (has(p.perdas_pct) && p.perdas_pct > 0) { tot = Math.ceil(tot / (1 - p.perdas_pct / 100)); results.push(`Com ${fmt(p.perdas_pct, 1)}% de perdas: ${tot}`); }
+      results.push(`**Tamanho amostral total = ${tot}**`);
+    } else warnings.push("Sem a proporção de eventos esperada não há como converter eventos em participantes; peça esse dado.");
+    return { ok: true, results, warnings, formula: "d = (1+k)²·[Z(1−α/2) + Z(1−β)]² / (k·[ln HR]²); k = 1 dá 4·[Z+Z]²/[ln HR]² (Schoenfeld, 1983)" };
+  },
+};
+
+const calcAmostraRegressao: SkillTool = {
+  name: "calc_amostra_regressao", title: "Tamanho amostral: regra prática para regressão múltipla",
+  description: "Aplica a heurística de Green (1991): n ≥ 50 + 8m para o modelo e n ≥ 104 + m para preditores individuais.",
+  params: [{ name: "n_preditores", label: "número de preditores", type: "number", min: 1, max: 100, description: "número de preditores (m) no modelo" }, SP.perdas],
+  missing: (p) => need(p, [["n_preditores", "número de preditores"]]),
+  run(p) {
+    const m = Math.round(p.n_preditores);
+    const a = 50 + 8 * m, b = 104 + m;
+    const results = [`Teste do R² geral: n ≥ ${a}`, `Teste de preditores individuais: n ≥ ${b}`, `Maior dos dois = ${Math.max(a, b)}`];
+    if (has(p.perdas_pct) && p.perdas_pct > 0) results.push(`**Com ${fmt(p.perdas_pct, 1)}% de perdas: ${Math.ceil(Math.max(a, b) / (1 - p.perdas_pct / 100))}**`);
+    return { ok: true, results, warnings: ["Heurística (aproximação), não um cálculo de poder exato; confirme em G*Power ou PASS para submissão formal."], formula: "Green (1991): n ≥ 50 + 8m (modelo) e n ≥ 104 + m (preditores)" };
+  },
+};
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25, calcAmostraProporcao, calcAmostraMedia, calcAmostraDuasProporcoes, calcAmostraDuasMedias, calcAmostraPareada, calcAmostraCorrelacao, calcAmostraSobrevida, calcAmostraRegressao].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 
