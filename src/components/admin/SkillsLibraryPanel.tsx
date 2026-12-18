@@ -401,6 +401,19 @@ export function SkillsLibraryPanel() {
                         {" "}— com skill {abResult.score_with}/10 · sem skill {abResult.score_without}/10
                       </p>
                       <p className="text-white/60">{abResult.reasoning}</p>
+                      {typeof abResult.asserts_total === "number" && abResult.asserts_total > 0 && (
+                        <div className="text-xs rounded border border-white/10 p-2 space-y-1">
+                          <p className="text-white/70">
+                            <b>Regras objetivas da skill ({abResult.asserts_total}), conferidas por código:</b>{" "}
+                            com skill {abResult.asserts_with?.length ? <span className="text-red-400">{abResult.asserts_with.length} violação(ões)</span> : <span className="text-emerald-400">nenhuma violação</span>}
+                            {abResult.repaired ? " (após 1 correção automática, como no chat)" : ""}
+                            {" · "}sem skill {abResult.asserts_without?.length ? <span className="text-amber-400">{abResult.asserts_without.length} violação(ões)</span> : <span className="text-emerald-400">nenhuma violação</span>}
+                          </p>
+                          {[...(abResult.asserts_with || []).map((m: string) => `Com skill: ${m}`), ...(abResult.asserts_without || []).map((m: string) => `Sem skill: ${m}`)].map((m: string, i: number) => (
+                            <p key={i} className="text-white/50">• {m}</p>
+                          ))}
+                        </div>
+                      )}
                       {Array.isArray(abResult.checks) && abResult.checks.length > 0 && (
                         <details><summary className="cursor-pointer text-white/50">Conferências do juiz ({abResult.checks.length})</summary>
                           <ul className="mt-1 space-y-0.5 text-xs text-white/70">

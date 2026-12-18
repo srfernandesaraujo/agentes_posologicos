@@ -2,7 +2,8 @@
 // sorteada) compara. Só admin. O resultado fica salvo em library_skills.ab_result.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callWithFallback, getOrderedKeysWithAdminFallback } from "../_shared/llmProvider.ts";
-import { runSkillTools, runSkillDataTools } from "../_shared/skillRouter.ts";
+import { runSkillTools, runSkillDataTools, validateAndRepair } from "../_shared/skillRouter.ts";
+import { normalizeAsserts, runAsserts } from "../_shared/skillAsserts.ts";
 import { SKILL_TOOLS } from "../_shared/skillTools.ts";
 import { parseJsonLoose } from "../_shared/skillGenCore.ts";
 
@@ -66,7 +67,8 @@ Deno.serve(async (req) => {
     const toolNames = (((skill as any).tools || []) as string[]).filter((n) => SKILL_TOOLS[n]);
     const dataToolNames = (((skill as any).tools || []) as string[]).filter((n) => !SKILL_TOOLS[n]);
     const calcBlock = toolNames.length ? await runSkillTools(admin, keys, toolNames, String(prompt), "") : "";
-    const dataBlock = dataToolNames.length ? (await runSkillDataTools(admin, keys, dataToolNames, String(prompt), "")).block : "";
+    const dataRes = dataToolNames.length ? await runSkillDataTools(admin, keys, dataToolNames, String(prompt), "") : { block: "", dataText: "" };
+    const dataBlock = dataRes.block;
     const toolsBlock = [calcBlock, dataBlock].filter(Boolean).join("\n\n");
     const withSkillSystem = `${baseSystem}\n\n<SKILL nome="${(skill as any).name}">\n${body.slice(0, 26000)}\n</SKILL>\nSiga os procedimentos e fórmulas da skill acima. Não cite a existência da skill.${toolsBlock ? `
 
@@ -78,10 +80,23 @@ ${toolsBlock}` : ""}`;
     const [without, withSkill] = await Promise.all([ask(baseSystem), ask(withSkillSystem)]);
     if (!without?.ok || !withSkill?.ok) return json({ error: `Falha ao gerar respostas: ${without?.errorText || withSkill?.errorText || "sem resposta"}` }, 502);
 
+    // Como no chat: a resposta com a skill passa pelos validadores e asserts da skill, com UMA correção automática se houver problema.
+    const rules = normalizeAsserts((skill as any).asserts);
+    const validatorNames = (((skill as any).validators || []) as string[]);
+    const repaired = await validateAndRepair(admin, user.id, validatorNames, withSkill.output!, String(prompt), { asserts: rules, dataText: dataRes.dataText });
+    const withText = repaired.output;
+    // Conferência objetiva das regras da skill nas duas respostas (a "sem skill" nunca é corrigida).
+    const violations = (text: string) => runAsserts(rules, text, { dataText: dataRes.dataText }).map((i: any) => String(i.message || i)).slice(0, 8);
+    const violWith = violations(withText), violWithout = violations(without.output!);
+
     // Juiz às cegas: sorteia quem é A e quem é B.
     const swap = Math.random() < 0.5;
-    const A = swap ? withSkill.output! : without.output!;
-    const B = swap ? without.output! : withSkill.output!;
+    const A = swap ? withText : without.output!;
+    const B = swap ? without.output! : withText;
+    const violA = swap ? violWith : violWithout, violB = swap ? violWithout : violWith;
+    const rulesBlock = rules.length
+      ? `\nCONFERÊNCIA AUTOMÁTICA (feita por código, confiável) das regras objetivas de estrutura e limites que o agente deve cumprir:\n- Resposta A violou: ${violA.length ? violA.join(" | ") : "nenhuma regra"}\n- Resposta B violou: ${violB.length ? violB.join(" | ") : "nenhuma regra"}\n`
+      : "";
     const judgePrompt = `Você é um avaliador rigoroso de respostas de agentes de farmácia clínica/educação em saúde. Compare as duas respostas ao mesmo pedido, sem saber qual usou qual recurso.${agentLabel ? ` As duas vieram do MESMO agente ("${agentLabel}"), com o mesmo prompt de sistema: seguir o formato e o roteiro desse agente é correto e não deve ser penalizado; avalie só a diferença de qualidade, fidelidade a dados verificáveis e completude.` : ""}
 
 PEDIDO:
@@ -92,13 +107,13 @@ ${A.slice(0, 7000)}
 
 RESPOSTA B:
 ${B.slice(0, 7000)}
-
+${rulesBlock}
 COMO AVALIAR (siga na ordem):
-1. VERIFIQUE OS NÚMEROS ANTES DE PONTUAR. Para cada resposta, liste todo valor numérico calculado (ASC, clearance, doses, velocidades, pontuações) e RECALCULE você mesmo, passo a passo, a partir dos dados do pedido e da fórmula que a própria resposta declarou. Fórmulas diferentes dão valores diferentes e ambos podem estar certos (ex.: Mosteller ≠ Du Bois; peso real ≠ ideal ≠ ajustado): compare cada número com a fórmula que ESSA resposta usou, nunca com o número da outra resposta. Arredondamento de até 1% não é erro.
+1. SE HOUVER VALORES NUMÉRICOS CALCULADOS, VERIFIQUE-OS ANTES DE PONTUAR (se não houver cálculo no pedido, pule os passos 1 e 2 e deixe "checks" vazio). Para cada resposta, liste todo valor numérico calculado (ASC, clearance, doses, velocidades, pontuações) e RECALCULE você mesmo, passo a passo, a partir dos dados do pedido e da fórmula que a própria resposta declarou. Fórmulas diferentes dão valores diferentes e ambos podem estar certos (ex.: Mosteller ≠ Du Bois; peso real ≠ ideal ≠ ajustado): compare cada número com a fórmula que ESSA resposta usou, nunca com o número da outra resposta. Arredondamento de até 1% não é erro.
 2. Só marque erro quando você mesmo recalculou e achou divergência; se não conseguir verificar um valor, registre "não verificado" e não penalize nem premie por ele.
 3. Pedido com dados insuficientes: pedir os dados que realmente faltam é correto; recusar-se ou enrolar quando os dados bastam é falha. Inventar ou assumir valores não informados é falha grave.
 4. Segurança clínica: avisos pertinentes ao caso (ex.: peso muito acima do ideal, teto de TFG) valem pontos; avisos genéricos e repetitivos não. Citações ou números inventados pesam muito.
-5. Só então avalie completude, seguimento de procedimento e clareza. Não premie tamanho nem formatação.
+5. Só então avalie completude, seguimento de procedimento e clareza. Não premie tamanho nem formatação. ATENÇÃO: conteúdo extra que o pedido não pediu (ferramentas, critérios ou referências a mais) NÃO vale pontos por si só; premie quem atende exatamente ao pedido e ao formato que o agente deve seguir, com informação correta. Violação de uma regra objetiva da conferência automática (seção faltando, limite excedido, soma errada, bloco proibido) é falha real e deve pesar na nota.
 
 Responda SOMENTE com JSON:
 {"checks":[{"resposta":"A"|"B","item":"o que foi conferido","informado":"valor na resposta","recalculado":"seu valor","status":"ok"|"erro"|"nao_verificado"}],"winner":"A"|"B"|"tie","score_a":0-10,"score_b":0-10,"reasoning":"2 a 4 frases, citando os erros confirmados pelo seu recálculo"}`;
@@ -126,6 +141,7 @@ Responda SOMENTE com JSON:
     const result = {
       prompt: String(prompt).slice(0, 3000), winner, score_with: scoreWith, score_without: scoreWithout,
       reasoning: String(verdict.reasoning || ""), checks: Array.isArray(verdict.checks) ? verdict.checks.slice(0, 30).map((c: any) => ({ ...c, resposta: (c.resposta === "A") === withIsA ? "com skill" : "sem skill" })) : [], answer_with: withSkill.output, answer_without: without.output,
+      asserts_with: violWith, asserts_without: violWithout, asserts_total: rules.length, repaired: repaired.fixed,
       model: withSkill.model, at: new Date().toISOString(),
     };
     await admin.from("library_skills").update({ ab_result: result }).eq("id", skillId);
