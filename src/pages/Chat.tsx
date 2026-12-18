@@ -418,8 +418,21 @@ export default function Chat() {
             // Read text files directly as context
             const content = await f.text();
             textFileContext += `\n\n[Arquivo: ${f.name}]\n${content.substring(0, 15000)}${content.length > 15000 ? "\n[... arquivo truncado: só os primeiros 15000 caracteres foram enviados]" : ""}`;
+          } else if (isSpreadsheet && (ext === "xlsx" || ext === "xlsm")) {
+            // .xlsx vira CSV aqui no navegador e segue como se fosse um CSV anexado (a planilha principal; as outras abas são avisadas).
+            try {
+              const { xlsxToCsv } = await import("@/lib/xlsxToCsv");
+              const x = xlsxToCsv(new Uint8Array(await f.arrayBuffer()));
+              const note = x.sheetCount > 1 ? ` Convertido de Excel: planilha "${x.sheetName}" de ${x.sheetCount}; só ela foi enviada.` : "";
+              // A última linha começa com "[... " para o leitor de tabelas das funções descartá-la dos dados.
+              const cut = x.csv.length > 15000;
+              const tail = cut ? `\n[... arquivo truncado: só os primeiros 15000 caracteres foram enviados.${note}]` : note ? `\n[...${note}]` : "";
+              textFileContext += `\n\n[Arquivo: ${f.name}]\n${x.csv.substring(0, 15000)}${tail}`;
+            } catch (err: any) {
+              textFileContext += `\n\n[Erro ao ler a planilha ${f.name}: ${err?.message || "falha desconhecida"}. Salve como CSV e envie de novo.]`;
+            }
           } else if (isSpreadsheet) {
-            textFileContext += `\n\n[Arquivo Excel anexado: ${f.name} (${(f.size / 1024).toFixed(1)}KB) - Converta para CSV para melhor processamento]`;
+            textFileContext += `\n\n[Arquivo Excel anexado: ${f.name} (${(f.size / 1024).toFixed(1)}KB) - Arquivos .xls não são lidos; salve como .xlsx ou .csv e envie de novo]`;
           } else {
             const mime = f.type || `application/${ext}`;
             try {

@@ -139,7 +139,7 @@ export function extractTables(input: string): { name: string; table: Table; trun
   const re = /\[(?:Arquivo|Conteúdo do arquivo): ([^\]\n]+)\]\n([\s\S]*?)(?=\n\n\[(?:Arquivo|Conteúdo do arquivo)|$)/g;
   for (const m of input.matchAll(re)) {
     const name = m[1];
-    if (!/\.(csv|tsv|txt)$/i.test(name)) continue;
+    if (!/\.(csv|tsv|txt|xlsx|xlsm)$/i.test(name)) continue;
     const truncated = /\[\.\.\. ?(?:arquivo |conteúdo |mensagem )?truncad[oa]/i.test(m[2]);
     try {
       // Texto que o chat anexa depois do arquivo (conversas anexadas) entra como parágrafo à parte: só segue quem repete o separador do cabeçalho.
