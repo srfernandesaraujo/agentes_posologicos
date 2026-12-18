@@ -183,4 +183,48 @@ describe("asserts das skills seed", () => {
     expect(bad[0].message).toContain("36");
     expect(runAsserts(r, sec("duração 24 meses").replace("(estimativa a validar)", ""), { userText: edital })).toHaveLength(1);
   });
+  it("lote 7: analista qualitativo (trechos literais e rigor)", () => {
+    const r = rules("analise-qualitativa-trechos-literais");
+    const user = "P1: Eu sentia muito medo de errar a dose na primeira semana. P2: Ninguém me explicou como funcionava o sistema de prescrição.";
+    const rigor = "CRITÉRIOS DE RIGOR QUALITATIVO\n| Credibilidade | Triangulação | ⬜ Aplicar |\n| Transferibilidade |\n| Dependabilidade |\n| Confirmabilidade |\n| Saturação |\n1. Analisar mais dados";
+    const tab = (t: string) => `| Dado (trecho) | Código | Observação |\n|---|---|---|\n| "${t}" | medo | nota |\n\n${rigor}`;
+    expect(runAsserts(r, tab("Eu sentia muito medo de errar a dose"), { userText: user })).toEqual([]);
+    const bad = runAsserts(r, tab("Eu tinha pavor de cometer erros de dose"), { userText: user });
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("pavor");
+    expect(runAsserts(r, rigor.replace("| Saturação |\n", ""), { userText: user }).length).toBe(1);
+    const temas = `| Tema | Definição | Códigos | Exemplos de Dados |\n|---|---|---|---|\n| Medo | def | medo | "Ninguém me explicou como funcionava o sistema" |\n\n${rigor}`;
+    expect(runAsserts(r, temas, { userText: user })).toEqual([]);
+  });
+  it("lote 7: revisor de apresentações (média das notas, minutos e limite)", () => {
+    const r = rules("revisao-apresentacao-notas-e-tempo");
+    const diag = (geral: string) => `### 📊 Diagnóstico da Apresentação\n| Aspecto | Nota (0-10) | Observação |\n|---|---|---|\n| **Estrutura narrativa** | 7 | a |\n| **Clareza do objetivo** | 8 | a |\n| **Fluxo lógico** | 6 | a |\n| **Densidade por slide** | 5 | a |\n| **Impacto visual (estimado)** | 7 | a |\n| **Adequação ao público** | 8 | a |\n| **Gestão do tempo** | 6 | a |\n**Nota geral**: ${geral}/10\n### ⚠️ Pontos Críticos\n### ✅ Pontos Fortes\n1. Simular perguntas`;
+    expect(runAsserts(r, diag("6,7"))).toEqual([]);
+    const bad = runAsserts(r, diag("8,5"));
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("média");
+    const rot = (total: string, lim: string) => `### 🎯 Roteiro Otimizado\n**Slide 1** (~2 min)\n**Slide 2** (~5 min)\n**Slide 3** (~3 min)\n**Tempo total do roteiro: ${total} min (limite: ${lim} min)**\n### 🎤 Dicas de Oratória\n### 🛠️ Ferramentas Recomendadas\n| Necessidade | Ferramenta Gratuita | Alternativa Paga |\nSimular perguntas`;
+    expect(runAsserts(r, rot("10", "15"))).toEqual([]);
+    expect(runAsserts(r, rot("12", "15"))).toHaveLength(1);
+    expect(runAsserts(r, rot("10", "8"))).toHaveLength(1);
+  });
+  it("lote 7: mentor de carreira (indicadores inventados, 12 meses)", () => {
+    const r = rules("mentoria-carreira-sem-indicador-inventado");
+    const meses = Array.from({ length: 12 }, (_, i) => `| ${i + 1} | a | b | c | d |`).join("\n");
+    const plano = `ESTRATÉGIA DE PUBLICAÇÃO\n| 1 | Artigo original | perfil clínico | conferir no Sucupira | 6 |\nESTRATÉGIA DE FINANCIAMENTO\n| Universal | CNPq | conferir no edital vigente |\nCRONOGRAMA 12 MESES\n| Mês | Ação |\n|---|---|\n${meses}\nGESTÃO DE TEMPO E BEM-ESTAR\n2. Simular barema`;
+    expect(runAsserts(r, plano)).toEqual([]);
+    expect(runAsserts(r, plano.replace("conferir no Sucupira", "A1-A2")).length).toBe(1);
+    expect(runAsserts(r, plano.replace("conferir no edital vigente", "Até R$ 200 mil")).length).toBe(1);
+    expect(runAsserts(r, plano.replace("| 12 | a | b | c | d |", "")).length).toBe(1);
+    expect(runAsserts(r, plano + "\nA revista tem fator de impacto 4,2").length).toBe(1);
+  });
+  it("lote 7: propriedade intelectual (sem custo nem duração, bases atuais)", () => {
+    const r = rules("propriedade-intelectual-prazos-calculados");
+    const f1 = "AVALIAÇÃO DOS REQUISITOS DE PATENTEABILIDADE\nNovidade 🟡 Atividade inventiva 🟡 Aplicação industrial 🟢\nVERIFICAÇÃO DE EXCEÇÕES\nALERTA DE GRACE PERIOD\nTIPO DE PROTEÇÃO RECOMENDADO\nProcure o NIT e um agente de propriedade industrial. Aprofundar análise de patenteabilidade";
+    expect(runAsserts(r, f1)).toEqual([]);
+    expect(runAsserts(r, f1 + "\nDepósito INPI: ~R$ 175").length).toBe(1);
+    expect(runAsserts(r, f1 + "\nExame técnico: 4-8 anos").length).toBe(1);
+    expect(runAsserts(r, f1 + "\npatft.uspto.gov").length).toBe(1);
+    expect(runAsserts(r, f1.replace("NIT", "núcleo")).length).toBe(1);
+  });
 });

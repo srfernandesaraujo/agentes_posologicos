@@ -12,11 +12,15 @@ export type AssertRule = { quando?: string } & (
   | { type: "max_ocorrencias"; pattern: string; flags?: string; max: number; message: string }
   | { type: "ids_nos_dados"; pattern: string; flags?: string; message?: string }
   /** Soma o grupo 1 de cada ocorrência de `pattern` (dentro de `escopo`, grupo 1, se houver) e compara com `alvo` ou com o grupo 1 de `alvo_pattern`. Sem ocorrências ou sem alvo: não se aplica. */
-  | { type: "soma_igual"; pattern: string; escopo?: string; alvo?: number; alvo_pattern?: string; tolerancia?: number; flags?: string; message: string }
+  | { type: "soma_igual"; pattern: string; escopo?: string; alvo?: number; alvo_pattern?: string; alvo_fator?: number; tolerancia?: number; flags?: string; message: string }
   /** O número de ocorrências de `pattern` tem que ser igual ao de `pattern_b` (ex.: toda questão tem gabarito). Se nenhuma ocorrer, não se aplica. */
   | { type: "contagem_igual"; pattern: string; pattern_b: string; flags?: string; message: string }
   /** Os números da resposta (ou da região entre `inicio` e `fim`) têm que existir no texto escrito pelo usuário (tradução não muda valor; narrativa não inventa contagem). Números de `ignorar` e com menos de `min_digitos` dígitos não contam. Sem texto do usuário (arquivo anexado, por exemplo): não se aplica. */
   | { type: "numeros_da_origem"; inicio?: string; fim?: string; ignorar?: string[]; min_digitos?: number; message: string }
+  /** Em tabelas Markdown cujo cabeçalho casa com `cabecalho`, o texto da coluna `coluna` (padrão: a primeira) tem que ser trecho literal do que o usuário escreveu (ignora maiúsculas, acentos e pontuação; "[...]" separa trechos). Sem texto do usuário: não se aplica. */
+  | { type: "trechos_do_usuario"; cabecalho: string; coluna?: string; min_chars?: number; message: string }
+  /** Compara o grupo 1 de `pattern_a` com o de `pattern_b` (`op`: <=, >=, < ou >). Se um deles não aparecer, não se aplica. */
+  | { type: "comparacao_numerica"; pattern_a: string; pattern_b: string; op: "<=" | ">=" | "<" | ">"; message: string }
   /** A contagem de palavras declarada na resposta (grupo 1 de `pattern`) tem que bater com as palavras reais da região entre `inicio` e `fim`. */
   | { type: "palavras_declaradas"; inicio: string; fim: string; pattern: string; tolerancia_pct?: number; message: string }
 );
@@ -59,7 +63,7 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
       case "soma_igual":
         if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && (r.escopo === undefined || safeRegex(r.escopo, "i"))
           && (Number.isFinite(r.alvo) || safeRegex(r.alvo_pattern, "i")))
-          out.push({ type: r.type, pattern: r.pattern, escopo: r.escopo, alvo: Number.isFinite(r.alvo) ? r.alvo : undefined, alvo_pattern: r.alvo_pattern, tolerancia: Number.isFinite(r.tolerancia) ? r.tolerancia : undefined, flags: r.flags, message: r.message });
+          out.push({ type: r.type, pattern: r.pattern, escopo: r.escopo, alvo: Number.isFinite(r.alvo) ? r.alvo : undefined, alvo_pattern: r.alvo_pattern, alvo_fator: Number.isFinite(r.alvo_fator) ? r.alvo_fator : undefined, tolerancia: Number.isFinite(r.tolerancia) ? r.tolerancia : undefined, flags: r.flags, message: r.message });
         break;
       case "contagem_igual":
         if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && safeRegex(r.pattern_b, r.flags)) out.push({ type: r.type, pattern: r.pattern, pattern_b: r.pattern_b, flags: r.flags, message: r.message });
@@ -67,6 +71,14 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
       case "numeros_da_origem":
         if (typeof r.message === "string" && (r.inicio === undefined || safeRegex(r.inicio)) && (r.fim === undefined || safeRegex(r.fim)))
           out.push({ type: r.type, inicio: r.inicio, fim: r.fim, ignorar: Array.isArray(r.ignorar) ? r.ignorar.filter((x: any) => typeof x === "string").slice(0, 30) : undefined, min_digitos: Number.isFinite(r.min_digitos) ? r.min_digitos : undefined, message: r.message });
+        break;
+      case "trechos_do_usuario":
+        if (typeof r.message === "string" && safeRegex(r.cabecalho) && (r.coluna === undefined || safeRegex(r.coluna)))
+          out.push({ type: r.type, cabecalho: r.cabecalho, coluna: r.coluna, min_chars: Number.isFinite(r.min_chars) ? r.min_chars : undefined, message: r.message });
+        break;
+      case "comparacao_numerica":
+        if (typeof r.message === "string" && ["<=", ">=", "<", ">"].includes(r.op) && safeRegex(r.pattern_a) && safeRegex(r.pattern_b))
+          out.push({ type: r.type, pattern_a: r.pattern_a, pattern_b: r.pattern_b, op: r.op, message: r.message });
         break;
       case "palavras_declaradas":
         if (typeof r.message === "string" && safeRegex(r.inicio) && safeRegex(r.fim) && safeRegex(r.pattern))
@@ -81,6 +93,7 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
   return out;
 }
 
+const squashText = (s: string) => norm(s).replace(/[^a-z0-9]+/g, " ").trim();
 /** Região do texto entre o primeiro `inicio` e o primeiro `fim` depois dele (sem `inicio`, o texto todo; sem `fim`, até o final). */
 function regionOf(text: string, inicio?: string, fim?: string): string | null {
   if (!inicio) return text;
@@ -144,6 +157,7 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
         let alvo = r.alvo;
         if (alvo === undefined && r.alvo_pattern) { const m = text.match(safeRegex(r.alvo_pattern, "i")!); if (m) alvo = parseFloat(String(m[1]).replace(",", ".")); }
         if (alvo === undefined || !Number.isFinite(alvo)) break;
+        if (r.alvo_fator !== undefined) alvo *= r.alvo_fator;
         const total = nums.reduce((a, b) => a + b, 0);
         if (Math.abs(total - alvo) > (r.tolerancia ?? 0.01)) push(`${r.message} (soma encontrada: ${String(Math.round(total * 100) / 100).replace(".", ",")}; esperado: ${String(alvo).replace(".", ",")}).`);
         break;
@@ -169,6 +183,40 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
           bad.add(tok);
         }
         if (bad.size) push(`${r.message} (números sem origem no texto do usuário: ${[...bad].slice(0, 8).join("; ")}).`);
+        break;
+      }
+      case "trechos_do_usuario": {
+        if (!ctx.userText) break;
+        const user = squashText(ctx.userText);
+        const head = safeRegex(r.cabecalho), colRe = r.coluna ? safeRegex(r.coluna) : null;
+        const minC = r.min_chars ?? 15;
+        const lines = text.split("\n");
+        const bad: string[] = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (!lines[i].trim().startsWith("|") || !head?.test(lines[i])) continue;
+          const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+          const hc = cells(lines[i]);
+          const ci = colRe ? hc.findIndex((c) => colRe.test(c)) : 0;
+          if (ci < 0) continue;
+          for (let j = i + 2; j < lines.length && lines[j].trim().startsWith("|"); j++) {
+            const cell = (cells(lines[j])[ci] || "").replace(/[*_“”"]/g, "");
+            if (/^\[[^\]]*\]$/.test(cell.trim())) continue; // modelo não preenchido
+            for (const seg of cell.split(/\[\s*(?:\.\.\.|…)\s*\]|\.\.\.|…/)) {
+              const sq = squashText(seg);
+              if (sq.length >= minC && !user.includes(sq)) bad.push(seg.trim().slice(0, 50));
+            }
+          }
+        }
+        if (bad.length) push(`${r.message} (trechos que não estão no texto do usuário: ${bad.slice(0, 4).map((b) => `"${b}"`).join("; ")}).`);
+        break;
+      }
+      case "comparacao_numerica": {
+        const ma = safeRegex(r.pattern_a, "i")?.exec(text), mb = safeRegex(r.pattern_b, "i")?.exec(text);
+        if (!ma || !mb) break;
+        const a = parseFloat(String(ma[1]).replace(",", ".")), b = parseFloat(String(mb[1]).replace(",", "."));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) break;
+        const ok = r.op === "<=" ? a <= b : r.op === ">=" ? a >= b : r.op === "<" ? a < b : a > b;
+        if (!ok) push(`${r.message} (${String(a).replace(".", ",")} ${r.op === "<=" ? "deveria ser no máximo" : r.op === ">=" ? "deveria ser no mínimo" : r.op === "<" ? "deveria ser menor que" : "deveria ser maior que"} ${String(b).replace(".", ",")}).`);
         break;
       }
       case "palavras_declaradas": {

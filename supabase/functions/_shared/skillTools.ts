@@ -783,8 +783,69 @@ const calcAmostraRegressao: SkillTool = {
   },
 };
 
+
+// ---- Prazos de propriedade intelectual (datas por código) -----------------------------------------
+/** Soma meses a uma data (UTC); se o dia não existir no mês de chegada, usa o último dia do mês. */
+export function addMonthsUtc(y: number, m: number, d: number, n: number): Date {
+  const total = (m - 1) + n;
+  const ty = y + Math.floor(total / 12), tm = ((total % 12) + 12) % 12;
+  const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(ty, tm, Math.min(d, last)));
+}
+const fmtDate = (dt: Date) => `${String(dt.getUTCDate()).padStart(2, "0")}/${String(dt.getUTCMonth() + 1).padStart(2, "0")}/${dt.getUTCFullYear()}`;
+function deadlineLine(label: string, dt: Date, today: Date): string {
+  const days = Math.round((dt.getTime() - today.getTime()) / 86400000);
+  const st = days < 0 ? `🔴 vencido há ${-days} dia(s)` : days <= 60 ? `🟡 faltam ${days} dia(s)` : `🟢 faltam ${days} dia(s)`;
+  return `${label} = ${fmtDate(dt)} (${st})`;
+}
+const dateParams = (prefix: string, what: string): ToolParam[] => [
+  { name: `${prefix}_dia`, label: `dia (${what})`, type: "number", min: 1, max: 31, description: `dia do mês da ${what}` },
+  { name: `${prefix}_mes`, label: `mês (${what})`, type: "number", min: 1, max: 12, description: `mês (1 a 12) da ${what}` },
+  { name: `${prefix}_ano`, label: `ano (${what})`, type: "number", min: 1990, max: 2100, description: `ano com 4 dígitos da ${what}` },
+];
+const dateOk = (p: Record<string, any>, k: string) => has(p[`${k}_dia`]) && has(p[`${k}_mes`]) && has(p[`${k}_ano`]);
+const dateValid = (p: Record<string, any>, k: string) => {
+  const d = new Date(Date.UTC(p[`${k}_ano`], p[`${k}_mes`] - 1, p[`${k}_dia`]));
+  return d.getUTCFullYear() === p[`${k}_ano`] && d.getUTCMonth() === p[`${k}_mes`] - 1 && d.getUTCDate() === p[`${k}_dia`];
+};
+
+const calcPrazosPi: SkillTool = {
+  name: "calc_prazos_pi", title: "Prazos de patente: período de graça e prioridade",
+  description: "Calcula, com datas exatas, o fim do período de graça (12 meses da divulgação, Brasil e EUA), o fim do ano de prioridade unionista (12 meses do primeiro depósito) e as datas da fase nacional do PCT (30 e 31 meses da prioridade). Use só quando o usuário informar a data da divulgação pública ou do primeiro depósito.",
+  params: [...dateParams("divulgacao", "divulgação pública (publicação, congresso, defesa)"), ...dateParams("deposito", "primeiro depósito (data de prioridade)")],
+  missing: (p) => {
+    const div = ["divulgacao_dia", "divulgacao_mes", "divulgacao_ano"].some((k) => has(p[k]));
+    const dep = ["deposito_dia", "deposito_mes", "deposito_ano"].some((k) => has(p[k]));
+    if (!div && !dep) return ["data da divulgação pública ou do primeiro depósito (dia, mês e ano)"];
+    const out: string[] = [];
+    if (div && !dateOk(p, "divulgacao")) out.push("dia, mês e ano completos da divulgação");
+    if (dep && !dateOk(p, "deposito")) out.push("dia, mês e ano completos do primeiro depósito");
+    return out;
+  },
+  run(p) {
+    const today0 = p._hoje ? new Date(String(p._hoje) + "T00:00:00Z") : new Date();
+    const today = new Date(Date.UTC(today0.getUTCFullYear(), today0.getUTCMonth(), today0.getUTCDate()));
+    const results: string[] = [`Data de referência (hoje) = ${fmtDate(today)}`];
+    const warnings = ["Prazos legais: confirme com o NIT ou com um agente de propriedade industrial. Feriados e dias sem expediente podem prorrogar o último dia, conforme a regra de cada escritório.", "Europa: não há período de graça geral; divulgação antes do primeiro depósito costuma destruir a novidade."];
+    if (dateOk(p, "divulgacao")) {
+      if (!dateValid(p, "divulgacao")) return { ok: false, error: "A data da divulgação não existe no calendário." };
+      const dt = addMonthsUtc(p.divulgacao_ano, p.divulgacao_mes, p.divulgacao_dia, 12);
+      results.push(deadlineLine("Fim do período de graça no Brasil (divulgação + 12 meses, LPI art. 12)", dt, today));
+      results.push(deadlineLine("Fim do período de graça nos EUA (divulgação + 12 meses)", dt, today));
+    }
+    if (dateOk(p, "deposito")) {
+      if (!dateValid(p, "deposito")) return { ok: false, error: "A data do depósito não existe no calendário." };
+      const { deposito_ano: y, deposito_mes: m, deposito_dia: d } = p;
+      results.push(deadlineLine("Fim do prazo de prioridade unionista (depósito + 12 meses; Convenção de Paris e LPI art. 16)", addMonthsUtc(y, m, d, 12), today));
+      results.push(deadlineLine("Entrada na fase nacional do PCT no Brasil e nos EUA (prioridade + 30 meses)", addMonthsUtc(y, m, d, 30), today));
+      results.push(deadlineLine("Entrada na fase regional europeia do PCT (prioridade + 31 meses)", addMonthsUtc(y, m, d, 31), today));
+    }
+    return { ok: true, results, warnings, formula: "Meses somados ao calendário (dia mantido; se não existir no mês de chegada, usa o último dia do mês). Prazos: LPI 9.279/96 arts. 12 e 16; Convenção de Paris art. 4; PCT arts. 22 e 39." };
+  },
+};
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25, calcAmostraProporcao, calcAmostraMedia, calcAmostraDuasProporcoes, calcAmostraDuasMedias, calcAmostraPareada, calcAmostraCorrelacao, calcAmostraSobrevida, calcAmostraRegressao].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25, calcAmostraProporcao, calcAmostraMedia, calcAmostraDuasProporcoes, calcAmostraDuasMedias, calcAmostraPareada, calcAmostraCorrelacao, calcAmostraSobrevida, calcAmostraRegressao, calcPrazosPi].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 

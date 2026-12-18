@@ -88,3 +88,27 @@ describe("numeros_da_origem e palavras_declaradas", () => {
     expect(runAsserts(r, `Tradução\n${body}\nNotas`)).toEqual([]);
   });
 });
+
+describe("trechos_do_usuario, comparacao_numerica e fator na soma", () => {
+  const trechos = normalizeAsserts([{ type: "trechos_do_usuario", cabecalho: "Unidade de Registro|Dado \\(trecho\\)", message: "Trecho inventado" }]);
+  const user = "P1: Eu sentia muito medo de errar a dose na primeira semana de trabalho. P2: Ninguém me explicou como funcionava o sistema.";
+  const tabela = (c1: string, c2: string) => `| Dado (trecho) | Código |\n|---|---|\n| "${c1}" | medo |\n| ${c2} | falta de orientação |\n| [trecho] | x |`;
+  it("aceita trecho literal, com [...] e acusa trecho inventado", () => {
+    expect(runAsserts(trechos, tabela("eu sentia muito medo de errar a dose", "Ninguém me explicou [...] o sistema"), { userText: user })).toEqual([]);
+    const bad = runAsserts(trechos, tabela("eu sentia muito medo de errar a dose", "Os colegas nunca ajudavam ninguém"), { userText: user });
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("Os colegas nunca");
+    expect(runAsserts(trechos, tabela("qualquer coisa inventada aqui", "x"), {})).toEqual([]); // sem texto do usuário (anexo)
+  });
+  it("comparação numérica", () => {
+    const r = normalizeAsserts([{ type: "comparacao_numerica", pattern_a: "Tempo total do roteiro:?\\s*(\\d+)", pattern_b: "limite:?\\s*(\\d+)", op: "<=", message: "O roteiro passa do tempo" }]);
+    expect(runAsserts(r, "Tempo total do roteiro: 18 min (limite: 20 min)")).toEqual([]);
+    expect(runAsserts(r, "Tempo total do roteiro: 25 min (limite: 20 min)")).toHaveLength(1);
+    expect(runAsserts(r, "sem os campos")).toEqual([]);
+  });
+  it("soma com fator (média das notas)", () => {
+    const r = normalizeAsserts([{ type: "soma_igual", pattern: "\\|\\s*(\\d+(?:,\\d)?)\\s*\\|", alvo_pattern: "Nota geral:?\\**\\s*(\\d+(?:,\\d)?)", alvo_fator: 3, tolerancia: 0.2, message: "Média errada" }]);
+    expect(runAsserts(r, "| a | 6 |\n| b | 7 |\n| c | 8 |\nNota geral: 7,0/10")).toEqual([]);
+    expect(runAsserts(r, "| a | 6 |\n| b | 7 |\n| c | 8 |\nNota geral: 8,0/10")).toHaveLength(1);
+  });
+});
