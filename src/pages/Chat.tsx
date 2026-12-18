@@ -219,7 +219,7 @@ export default function Chat() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("agents")
-        .select("*")
+        .select("id, slug, name, description, category, icon, credit_cost, active, created_at, temperature, model, provider, voice_id")
         .eq("id", actualAgentId!)
         .single();
       if (error) throw error;

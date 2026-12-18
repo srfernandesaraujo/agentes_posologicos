@@ -107,7 +107,7 @@ export default function Admin() {
   const { data: agents = [] } = useQuery({
     queryKey: ["admin-agents"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("agents").select("*").order("name");
+      const { data, error } = await supabase.from("agents").select("id, slug, name, description, category, icon, credit_cost, active, created_at, temperature, model, provider, voice_id").order("name");
       if (error) throw error;
       return data;
     },

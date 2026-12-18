@@ -739,6 +739,7 @@ export type Database = {
           slug: string
           system_prompt: string | null
           temperature: number | null
+          voice_id: string | null
         }
         Insert: {
           active?: boolean
@@ -754,6 +755,7 @@ export type Database = {
           slug: string
           system_prompt?: string | null
           temperature?: number | null
+          voice_id?: string | null
         }
         Update: {
           active?: boolean
@@ -769,6 +771,7 @@ export type Database = {
           slug?: string
           system_prompt?: string | null
           temperature?: number | null
+          voice_id?: string | null
         }
         Relationships: []
       }
@@ -3298,6 +3301,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_get_native_agent: {
+        Args: { _agent_id: string }
+        Returns: Database["public"]["Tables"]["agents"]["Row"][]
+      }
       decrypt_api_key:
         | { Args: { p_encrypted: string }; Returns: string }
         | {

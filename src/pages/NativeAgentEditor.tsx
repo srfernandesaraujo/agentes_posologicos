@@ -46,13 +46,12 @@ export default function NativeAgentEditor() {
   const { data: agent, isLoading } = useQuery({
     queryKey: ["native-agent", agentId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("agents")
-        .select("*")
-        .eq("id", agentId!)
-        .single();
+      // system_prompt so e legivel por admin, via RPC (coluna bloqueada para os demais usuarios)
+      const { data, error } = await supabase.rpc("admin_get_native_agent", { _agent_id: agentId! });
       if (error) throw error;
-      return data;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Agente nao encontrado");
+      return row;
     },
     enabled: !!agentId,
   });

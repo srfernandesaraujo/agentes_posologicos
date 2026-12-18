@@ -33,7 +33,7 @@ export function useAgents() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("agents")
-        .select("*")
+        .select("id, slug, name, description, category, icon, credit_cost, active, created_at, temperature, model, provider, voice_id")
         .eq("active", true)
         .order("category");
       if (error) throw error;
