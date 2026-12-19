@@ -259,9 +259,22 @@ const calcDiluicao: SkillTool = {
   },
 };
 
+// Orientação de extração por pergunta: "não houve" não é "não" (ex.: sem reexposição vale 0, nunca -1).
+const NARANJO_HINTS: string[] = [
+  "Responda 'sim' se a reação é descrita na bula ou na literatura (conhecimento geral aceito); 'nao' só se for sabidamente não descrita.",
+  "Responda 'sim' se a reação começou depois de iniciar o medicamento; 'nao' se começou antes.",
+  "Responda 'sim' se melhorou após suspender o medicamento (ou usar antagonista); 'nao' se não melhorou; omita se o medicamento não foi suspenso.",
+  "Responda SÓ se o medicamento foi readministrado: 'sim' se a reação reapareceu, 'nao' se não reapareceu. Se o usuário diz que NÃO houve reexposição, OMITA (vale 0); nunca marque 'nao' nesse caso.",
+  "Responda 'nao' se o usuário disse que não há outras causas identificadas ou que as excluiu (ex.: exames negativos); 'sim' se existem causas alternativas; omita se não informado.",
+  "Responda só se foi usado placebo; senão omita.",
+  "Responda só se foi dosado o nível sérico do fármaco: 'sim' se tóxico, 'nao' se não; senão omita.",
+  "Responda só se o usuário informou que a reação variou com a dose; senão omita.",
+  "Responda 'sim' se o usuário relatou reação prévia ao mesmo fármaco ou a similar; 'nao' se disse que não teve; senão omita.",
+  "Responda 'sim' se há exame ou medida objetiva que confirma a reação (ex.: transaminases ou bilirrubina elevadas, ECG, imagem, hemograma); 'nao' se só há sintomas relatados; omita se nada foi dito.",
+];
 const naranjoParams: ToolParam[] = NARANJO.map((n, i) => ({
   name: `q${i + 1}`, label: `Naranjo ${i + 1}: ${n.q}`, type: "enum" as const, options: ["sim", "nao", "nao_sei"],
-  description: `${n.q} Responda só se o usuário informou; senão omita.`,
+  description: `${n.q} ${NARANJO_HINTS[i]}`,
 }));
 const calcNaranjo: SkillTool = {
   name: "calc_naranjo",

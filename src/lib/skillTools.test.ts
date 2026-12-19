@@ -23,6 +23,12 @@ describe("skillTools: fórmulas", () => {
     expect(calvertDoseMg(5, 80)).toEqual({ doseMg: 525, gfrUsed: 80, capped: false });
     expect(calvertDoseMg(5, 140)).toEqual({ doseMg: 750, gfrUsed: 125, capped: true });
   });
+  it("Naranjo: orientação de extração distingue 'não houve' de 'não'", () => {
+    const ps = SKILL_TOOLS.calc_naranjo.params;
+    expect(ps).toHaveLength(10);
+    expect(ps[3].description).toMatch(/NÃO houve reexposição[\s\S]*OMITA/);
+    expect(ps[9].description).toContain("transaminases");
+  });
   it("Naranjo: pergunta sem dado vale 0 e não trava o cálculo", () => {
     const out = runToolCalls([{ tool: "calc_naranjo", params: { q2: "sim", q3: "sim", q5: "nao", q10: "sim" } }]);
     expect(out).toContain("<RESULTADOS_CALCULADOS>");
