@@ -253,9 +253,14 @@ export async function validateAndRepair(
     if (!keys.length) return { output, issues: issues.length, fixed: false };
     const res = await callWithFallback(admin, keys, {
       messages: [{ role: "user", content: buildRepairPrompt(output, issues) }],
-      temperature: 0, maxTokens: 6000, timeoutMs: 40000,
+      temperature: 0, maxTokens: 10000, timeoutMs: 60000,
     });
     if (!res?.ok || !res.output?.trim()) return { output, issues: issues.length, fixed: false };
+    // Correção que encolhe demais (ex.: devolveu só o menu final) "passa" nas regras por falta de conteúdo: descarta.
+    if (res.output.length < output.length * 0.7) {
+      console.warn(`skillValidators: correção descartada (${res.output.length} caracteres contra ${output.length} do original)`);
+      return { output, issues: issues.length, fixed: false };
+    }
     const after = await check(res.output);
     if (after.length < issues.length) {
       console.log(`skillValidators: ${issues.length} problema(s) -> ${after.length} após correção (${names.join(",")})`);
