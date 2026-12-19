@@ -345,7 +345,7 @@ describe("asserts das skills seed", () => {
   });
   it("lote 9: farmacovigilância (Naranjo coerente)", () => {
     const r = rules("farmacovigilancia-naranjo-e-vigimed");
-    const make = (pts: number[], total: number, cat: string, ident = "| Idade | 45 anos |") => ["### 📋 Algoritmo de Causalidade de Naranjo", "| # | Pergunta | Sim (+) | Não (-) | Desc (0) | Resposta | Pontos |", "|---|---|---|---|---|---|---|", ...pts.map((p, i) => `| ${i + 1} | Pergunta | +1 | 0 | 0 | Sim | ${p >= 0 ? "+" + p : p} |`), `**Pontuação Total: ${total} pontos**`, `**Classificação: ${cat}**`, "### 🏥 Classificação OMS de Gravidade", "### 🏷️ Código MedDRA Sugerido", "### 📋 Rascunho de Notificação — Padrão ANVISA/VigiMed", "**1. IDENTIFICAÇÃO DO PACIENTE**", ident, "**2. MEDICAMENTO SUSPEITO**", "**3. REAÇÃO ADVERSA**", "**4. MEDICAMENTOS CONCOMITANTES**", "**5. CAUSALIDADE**", "1. Avaliar outra suspeita de RAM"].join("\n");
+    const make = (pts: number[], total: number, cat: string, ident = "| Idade | 45 anos |") => ["### 📋 Algoritmo de Causalidade de Naranjo", "| # | Pergunta | Sim (+) | Não (-) | Desc (0) | Resposta | Pontos |", "|---|---|---|---|---|---|---|", ...pts.map((p, i) => `| ${i + 1} | Pergunta | +1 | 0 | 0 | Sim | ${p >= 0 ? "+" + p : p} |`), `**Pontuação Total: ${total} pontos**`, `**Classificação: ${cat}**`, "### 🏥 Classificação OMS de Gravidade", "### 🏷️ Código MedDRA Sugerido", "### 📋 Rascunho de Notificação — Padrão ANVISA/VigiMed", "**1. IDENTIFICAÇÃO DO PACIENTE**", ident, "**2. MEDICAMENTO SUSPEITO**", "**3. REAÇÃO ADVERSA**", "**4. MEDICAMENTOS CONCOMITANTES**", "**5. CAUSALIDADE**", "**⚠️ PRÓXIMOS PASSOS:**", "3. Notificações de RAM grave devem ser feitas em até 15 dias", "1. Avaliar outra suspeita de RAM"].join("\n");
     const user = "Paciente de 45 anos";
     const p7 = [1, 2, 1, 0, 2, 0, 0, 0, 1, 0];
     expect(runAsserts(r, make(p7, 7, "Provável"), { userText: user })).toEqual([]);
@@ -356,6 +356,7 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, make([0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, "Possível"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make(p7, 7, "Provável", "| Lote | 48213 |"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make(p7, 7, "Provável") + "\nMedDRA 10012735", { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(p7, 7, "Provável").replace("em até 15 dias", "conforme a norma"), { userText: user })).toHaveLength(1);
   });
   it("lote 9: cardiovascular (risco, classe e dados usados)", () => {
     const r = rules("risco-cardiovascular-e-interacoes-sem-dado-assumido");
@@ -373,10 +374,11 @@ describe("asserts das skills seed", () => {
   });
   it("lote 9: educador de crônicas", () => {
     const r = rules("guia-paciente-cronico-sem-alterar-prescricao");
-    const ok = ["SEU GUIA PERSONALIZADO DE TRATAMENTO", "1) ENTENDENDO SUA CONDIÇÃO", "2) SUA ROTINA DE MEDICAÇÃO", "| MANHÃ | Losartana | 50 mg | com água |", "3) O QUE VOCÊ PODE SENTIR NOS PRIMEIROS DIAS", "4) O QUE VOCÊ NÃO DEVE FAZER", "5) SINAIS DE ALERTA – PROCURE ATENDIMENTO", "6) MENSAGEM FINAL DE ENCORAJAMENTO", "Agora posso te ajudar com:"].join("\n");
+    const ok = ["SEU GUIA PERSONALIZADO DE TRATAMENTO", "1) ENTENDENDO SUA CONDIÇÃO", "2) SUA ROTINA DE MEDICAÇÃO", "| MANHÃ | Losartana | 50 mg | com água |", "| ALMOÇO | Nenhum medicamento neste horário |", "| NOITE | Nenhum medicamento neste horário |", "3) O QUE VOCÊ PODE SENTIR NOS PRIMEIROS DIAS", "4) O QUE VOCÊ NÃO DEVE FAZER", "5) SINAIS DE ALERTA – PROCURE ATENDIMENTO", "6) MENSAGEM FINAL DE ENCORAJAMENTO", "Agora posso te ajudar com:"].join("\n");
     const user = "Losartana 50 mg pela manhã";
     expect(runAsserts(r, ok, { userText: user })).toEqual([]);
     expect(runAsserts(r, ok.replace("50 mg", "100 mg"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok.replace("| ALMOÇO | Nenhum medicamento neste horário |\n", ""), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, ok + "\nSe sentir mal, aumente a dose.", { userText: user })).toHaveLength(1);
     expect(runAsserts(r, ok + "\nSem isso você pode morrer.", { userText: user })).toHaveLength(1);
     expect(runAsserts(r, ok + "\n" + "😀".repeat(25), { userText: user })).toHaveLength(1);

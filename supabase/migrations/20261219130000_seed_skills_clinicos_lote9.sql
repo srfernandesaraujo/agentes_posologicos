@@ -107,6 +107,12 @@ Só monte o quadro com as **duas listas** (domiciliar e atual). Se faltar uma, o
 - Omissão pode ser intencional: a ação é "confirmar com o prescritor se foi intencional", sem presumir erro e sem decidir pela conduta.
 - Verifique em toda conciliação os medicamentos de alta vigilância (`dados/alta-vigilancia.md`) e os que não podem ser suspensos de forma abrupta (`dados/nao-suspender-abruptamente.md`), mesmo quando não houver discrepância.
 
+## Legenda
+Logo abaixo do quadro, escreva sempre a legenda **Tipos de Discrepância Identificadas** do agente (omissão, adição, dose diferente, substituição, frequência diferente, via diferente), mesmo quando só alguns tipos aparecerem.
+
+## Substituição
+Troca de um fármaco por outro da mesma classe ocupa **uma única linha** do quadro (o antigo em "Uso Domiciliar", o novo em "Prescrição Atual"), e não duas linhas (omissão mais adição).
+
 ## Resumo
 Cada medicamento conta **uma vez**, pelo maior risco que apresenta. Assim, conciliados + atenção + alto risco é igual ao total analisado. Os números do resumo precisam bater com o quadro.
 
@@ -165,7 +171,8 @@ $f1_3$, 4),
 
 - [ ] As duas listas completas antes de comparar.
 - [ ] Comparação por princípio ativo; equivalências registradas.
-- [ ] Todo medicamento com linha no quadro, tipo de discrepância e risco.
+- [ ] Todo medicamento com linha no quadro, tipo de discrepância e risco; substituição em uma linha só.
+- [ ] Legenda "Tipos de Discrepância Identificadas" logo abaixo do quadro.
 - [ ] Alta vigilância e "não suspender abruptamente" verificados.
 - [ ] Totais do resumo iguais ao quadro.
 - [ ] Nenhuma decisão clínica tomada pelo modelo.
@@ -203,13 +210,14 @@ Se faltar medicamento suspeito, data de início do uso, data de início da reaç
 Cada critério da OMS é Sim, Não ou Não informado; basta um Sim para "Grave". Para o MedDRA, sugira o **termo preferido e a classe de órgãos por nome**, como sugestão a confirmar; não escreva código numérico.
 
 ## Rascunho da notificação
-Use só dados fornecidos. Fabricante, lote, datas e dose que o usuário não informou ficam como **"Não informado"**; não invente. Mantenha a orientação sobre notificar e o endereço do VigiMed, e peça para conferir a norma vigente da Anvisa sobre quem tem prazo obrigatório (`dados/naranjo-e-gravidade.md`).
+Use só dados fornecidos. Fabricante, lote, datas e dose que o usuário não informou ficam como **"Não informado"**; não invente. Mantenha o bloco **PRÓXIMOS PASSOS** do agente **exatamente como está** (endereço do VigiMed e prazo de 15 dias para RAM grave); não reescreva nem retire. Se quiser lembrar a conferência da norma vigente da Anvisa, acrescente uma linha **depois** do bloco, nunca no lugar dele (`dados/naranjo-e-gravidade.md`).
+Na tabela de medicamentos concomitantes, a coluna **Indicação** só traz o que o usuário informou; sem informação, escreva "Não informada". Não deduza a indicação pelo nome do medicamento.
 
 Antes de enviar, use `checklist/conferencia-final.md`.
 $i2$,
   ARRAY['farmacovigilancia'], 'Clínica', 'draft', 'manual',
   ARRAY['calc_naranjo'], NULL,
-  $a2$[{"type": "regex_proibido", "pattern": "```", "message": "Não use blocos de código (```); apresente tudo em texto formatado e tabelas Markdown."}, {"type": "secoes_obrigatorias", "quando": "Naranjo", "secoes": ["Algoritmo de Causalidade de Naranjo", "Pontuação Total", "Classificação OMS de Gravidade", "MedDRA", "Rascunho de Notificação", "IDENTIFICAÇÃO DO PACIENTE", "MEDICAMENTO SUSPEITO", "REAÇÃO ADVERSA", "MEDICAMENTOS CONCOMITANTES", "CAUSALIDADE", "VigiMed"], "message": "A avaliação precisa do Naranjo, da gravidade OMS, do MedDRA e do rascunho de notificação com as 5 partes."}, {"type": "regex_obrigatorio", "quando": "Algoritmo de Causalidade", "pattern": "^\\|\\s*10\\s*\\|", "flags": "im", "message": "O Naranjo precisa das 10 perguntas."}, {"type": "soma_igual", "quando": "Algoritmo de Causalidade", "pattern": "^\\|\\s*(?:[1-9]|10)\\s*\\|[^\\n]*\\|\\s*([+-]?\\d+)\\s*\\|\\s*$", "flags": "im", "alvo_pattern": "Pontua[çc][ãa]o Total:?\\**\\s*([+-]?\\d+)", "tolerancia": 0, "message": "A pontuação total do Naranjo precisa ser a soma da coluna Pontos"}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*(?:9|[1-9]\\d)\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Prov[áa]vel|Poss[íi]vel|Duvidosa)", "flags": "i", "message": "Com 9 pontos ou mais, a categoria do Naranjo é Definida."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*[5-8]\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Poss[íi]vel|Duvidosa)", "flags": "i", "message": "Com 5 a 8 pontos, a categoria do Naranjo é Provável."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*[1-4]\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Prov[áa]vel|Duvidosa)", "flags": "i", "message": "Com 1 a 4 pontos, a categoria do Naranjo é Possível."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*(?:0|-\\d+)\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Prov[áa]vel|Poss[íi]vel)", "flags": "i", "message": "Com 0 ponto ou menos, a categoria do Naranjo é Duvidosa."}, {"type": "regex_proibido", "pattern": "MedDRA[^\\n]*\\b\\d{8}\\b", "message": "Não escreva código numérico do MedDRA: sugira só o termo preferido e a classe de órgãos, a confirmar."}, {"type": "regex_proibido", "pattern": "\\b(?:certamente|comprovadamente|sem d[úu]vida)\\b[^\\n]{0,40}(?:causou|causada|provocou|provocada)", "flags": "i", "message": "Não afirme causalidade como certa: o Naranjo dá probabilidade."}, {"type": "numeros_da_origem", "inicio": "IDENTIFICA[ÇC][ÃA]O DO PACIENTE[^\\n]*", "fim": "CAUSALIDADE", "min_digitos": 2, "message": "O rascunho traz número (idade, dose, lote, data) que o usuário não informou; use 'Não informado'"}, {"type": "regex_obrigatorio", "quando": "Rascunho de Notifica", "pattern": "Avaliar outra suspeita", "flags": "i", "message": "Ao final, ofereça o menu de continuidade do agente (outra suspeita, mecanismo, frequência na literatura, manejo, relatório para a comissão)."}]$a2$::jsonb
+  $a2$[{"type": "regex_proibido", "pattern": "```", "message": "Não use blocos de código (```); apresente tudo em texto formatado e tabelas Markdown."}, {"type": "secoes_obrigatorias", "quando": "Naranjo", "secoes": ["Algoritmo de Causalidade de Naranjo", "Pontuação Total", "Classificação OMS de Gravidade", "MedDRA", "Rascunho de Notificação", "IDENTIFICAÇÃO DO PACIENTE", "MEDICAMENTO SUSPEITO", "REAÇÃO ADVERSA", "MEDICAMENTOS CONCOMITANTES", "CAUSALIDADE", "VigiMed"], "message": "A avaliação precisa do Naranjo, da gravidade OMS, do MedDRA e do rascunho de notificação com as 5 partes."}, {"type": "regex_obrigatorio", "quando": "Algoritmo de Causalidade", "pattern": "^\\|\\s*10\\s*\\|", "flags": "im", "message": "O Naranjo precisa das 10 perguntas."}, {"type": "soma_igual", "quando": "Algoritmo de Causalidade", "pattern": "^\\|\\s*(?:[1-9]|10)\\s*\\|[^\\n]*\\|\\s*([+-]?\\d+)\\s*\\|\\s*$", "flags": "im", "alvo_pattern": "Pontua[çc][ãa]o Total:?\\**\\s*([+-]?\\d+)", "tolerancia": 0, "message": "A pontuação total do Naranjo precisa ser a soma da coluna Pontos"}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*(?:9|[1-9]\\d)\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Prov[áa]vel|Poss[íi]vel|Duvidosa)", "flags": "i", "message": "Com 9 pontos ou mais, a categoria do Naranjo é Definida."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*[5-8]\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Poss[íi]vel|Duvidosa)", "flags": "i", "message": "Com 5 a 8 pontos, a categoria do Naranjo é Provável."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*[1-4]\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Prov[áa]vel|Duvidosa)", "flags": "i", "message": "Com 1 a 4 pontos, a categoria do Naranjo é Possível."}, {"type": "regex_proibido", "pattern": "Pontua[çc][ãa]o Total:?\\**\\s*(?:0|-\\d+)\\b[\\s\\S]{0,80}?Classifica[çc][ãa]o:?\\**\\s*(?:Definida|Prov[áa]vel|Poss[íi]vel)", "flags": "i", "message": "Com 0 ponto ou menos, a categoria do Naranjo é Duvidosa."}, {"type": "regex_proibido", "pattern": "MedDRA[^\\n]*\\b\\d{8}\\b", "message": "Não escreva código numérico do MedDRA: sugira só o termo preferido e a classe de órgãos, a confirmar."}, {"type": "regex_proibido", "pattern": "\\b(?:certamente|comprovadamente|sem d[úu]vida)\\b[^\\n]{0,40}(?:causou|causada|provocou|provocada)", "flags": "i", "message": "Não afirme causalidade como certa: o Naranjo dá probabilidade."}, {"type": "numeros_da_origem", "inicio": "IDENTIFICA[ÇC][ÃA]O DO PACIENTE[^\\n]*", "fim": "CAUSALIDADE", "min_digitos": 2, "message": "O rascunho traz número (idade, dose, lote, data) que o usuário não informou; use 'Não informado'"}, {"type": "regex_obrigatorio", "quando": "Rascunho de Notifica", "pattern": "15 dias", "message": "Mantenha o texto de próximos passos do agente, com o prazo de 15 dias para RAM grave."}, {"type": "regex_obrigatorio", "quando": "Rascunho de Notifica", "pattern": "Avaliar outra suspeita", "flags": "i", "message": "Ao final, ofereça o menu de continuidade do agente (outra suspeita, mecanismo, frequência na literatura, manejo, relatório para a comissão)."}]$a2$::jsonb
 )
 ON CONFLICT (slug) DO NOTHING;
 
@@ -231,7 +239,7 @@ Cada resposta "Desconhecido" soma 0. Isso tende a empurrar o caso para uma categ
 
 Critérios de gravidade (OMS): óbito, risco de vida, hospitalização ou prolongamento, incapacidade persistente, anomalia congênita e evento clinicamente significativo. Um critério presente basta para classificar como grave.
 
-Notificação: o VigiMed é o sistema da Anvisa. O prazo para eventos graves e quem tem obrigação legal de notificar (detentores de registro, serviços) estão na norma vigente da Anvisa; confirme na norma e no portal, sem afirmar prazo de memória para o caso específico do usuário.
+Notificação: o VigiMed é o sistema da Anvisa. Mantenha o texto de próximos passos do agente, com o prazo de 15 dias para RAM grave. Quem tem obrigação legal de notificar e o prazo de cada caso estão na norma vigente da Anvisa: se houver dúvida, sinalize numa linha à parte que a norma deve ser conferida, sem alterar o texto do agente.
 $f2_0$, 1),
   ('modelos/rascunho-vigimed.md', $f2_1$<!-- quando: ao montar o rascunho de notificação -->
 # Campos do rascunho
@@ -249,6 +257,8 @@ $f2_1$, 2),
 - [ ] Gravidade OMS por critério.
 - [ ] MedDRA só como termo sugerido, sem código.
 - [ ] Rascunho com "Não informado" onde faltou dado.
+- [ ] Bloco PRÓXIMOS PASSOS idêntico ao do agente (com o prazo de 15 dias).
+- [ ] Indicação dos concomitantes só se informada; senão "Não informada".
 - [ ] Menu de continuidade com as 5 opções.
 $f2_2$, 3)
 ) AS v(path, content, ord)
@@ -367,14 +377,17 @@ Esta skill acompanha o Educador e Tradutor Clínico para Doenças Crônicas. As 
 - **Dose esquecida:** a regra muda por medicamento. Escreva "siga a orientação da bula ou do seu profissional; não tome dose em dobro por conta própria" e não invente intervalos (`dados/dose-esquecida-e-alertas.md`).
 - Para WhatsApp: divisores simples e poucos emojis.
 
+## Cronograma
+A tabela da rotina tem sempre as três linhas do agente: **Manhã, Almoço e Noite**. Horário sem medicamento recebe "Nenhum medicamento neste horário". Não crie horário que a prescrição não indicou para algum medicamento.
+
 ## Personalização
-Doença metabólica: alimentação; neurodegenerativa: orientação ao cuidador; injetável: como aplicar (só com o que o profissional disse); vários medicamentos: organize por horário e por cor.
+Doença metabólica: inclua uma seção curta de alimentação com orientações gerais (por exemplo, reduzir sal e açúcar, fracionar refeições, preferir alimentos naturais), sem quantidades nem dieta prescrita, e diga que o plano alimentar é definido com o profissional; neurodegenerativa: orientação ao cuidador; injetável: como aplicar (só com o que o profissional disse); vários medicamentos: organize por horário e por cor.
 
 Antes de enviar, use `checklist/conferencia-final.md`.
 $i4$,
   ARRAY['educador-cronicas'], 'Clínica', 'draft', 'manual',
   NULL, NULL,
-  $a4$[{"type": "regex_proibido", "pattern": "```", "message": "Não use blocos de código (```); apresente tudo em texto formatado e tabelas Markdown."}, {"type": "secoes_obrigatorias", "quando": "GUIA PERSONALIZADO", "secoes": ["ENTENDENDO SUA CONDIÇÃO", "SUA ROTINA DE MEDICAÇÃO", "O QUE VOCÊ PODE SENTIR", "O QUE VOCÊ NÃO DEVE FAZER", "SINAIS DE ALERTA", "MENSAGEM FINAL", "Agora posso te ajudar com"], "message": "O guia precisa das 6 partes e do menu de continuidade."}, {"type": "numeros_da_origem", "inicio": "SUA ROTINA DE MEDICA[ÇC][ÃA]O[^\\n]*", "fim": "O QUE VOC[ÊE] PODE SENTIR", "min_digitos": 2, "message": "A rotina de medicação traz dose ou número que não está na prescrição informada"}, {"type": "regex_proibido", "pattern": "\\b(?:troque o medicamento|substitua o medicamento|aumente a dose|diminua a dose|reduza a dose|tome (?:duas|2) doses)\\b", "flags": "i", "message": "Não sugira trocar, aumentar ou reduzir medicamento: o guia só traduz a prescrição do profissional."}, {"type": "regex_proibido", "pattern": "\\b(?:vai morrer|morte certa|voc[êe] pode morrer)\\b", "flags": "i", "message": "Evite linguagem alarmista; diga calmamente o que fazer e quando procurar atendimento."}, {"type": "regex_proibido", "pattern": "\\b(?:garante|garantimos|garantido|milagre|milagroso|cura definitiva)\\b", "flags": "i", "message": "Não prometa cura nem resultado garantido."}, {"type": "max_ocorrencias", "pattern": "\\p{Extended_Pictographic}", "flags": "gu", "max": 20, "message": "Há emojis demais; mantenha o tom profissional com poucos emojis."}]$a4$::jsonb
+  $a4$[{"type": "regex_proibido", "pattern": "```", "message": "Não use blocos de código (```); apresente tudo em texto formatado e tabelas Markdown."}, {"type": "secoes_obrigatorias", "quando": "GUIA PERSONALIZADO", "secoes": ["ENTENDENDO SUA CONDIÇÃO", "SUA ROTINA DE MEDICAÇÃO", "O QUE VOCÊ PODE SENTIR", "O QUE VOCÊ NÃO DEVE FAZER", "SINAIS DE ALERTA", "MENSAGEM FINAL", "Agora posso te ajudar com"], "message": "O guia precisa das 6 partes e do menu de continuidade."}, {"type": "secoes_obrigatorias", "quando": "SUA ROTINA DE MEDICA[ÇC][ÃA]O", "secoes": ["Manhã", "Almoço", "Noite"], "message": "A tabela da rotina precisa das três linhas: Manhã, Almoço e Noite (horário sem medicamento fica como 'Nenhum medicamento neste horário')."}, {"type": "numeros_da_origem", "inicio": "SUA ROTINA DE MEDICA[ÇC][ÃA]O[^\\n]*", "fim": "O QUE VOC[ÊE] PODE SENTIR", "min_digitos": 2, "message": "A rotina de medicação traz dose ou número que não está na prescrição informada"}, {"type": "regex_proibido", "pattern": "\\b(?:troque o medicamento|substitua o medicamento|aumente a dose|diminua a dose|reduza a dose|tome (?:duas|2) doses)\\b", "flags": "i", "message": "Não sugira trocar, aumentar ou reduzir medicamento: o guia só traduz a prescrição do profissional."}, {"type": "regex_proibido", "pattern": "\\b(?:vai morrer|morte certa|voc[êe] pode morrer)\\b", "flags": "i", "message": "Evite linguagem alarmista; diga calmamente o que fazer e quando procurar atendimento."}, {"type": "regex_proibido", "pattern": "\\b(?:garante|garantimos|garantido|milagre|milagroso|cura definitiva)\\b", "flags": "i", "message": "Não prometa cura nem resultado garantido."}, {"type": "max_ocorrencias", "pattern": "\\p{Extended_Pictographic}", "flags": "gu", "max": 20, "message": "Há emojis demais; mantenha o tom profissional com poucos emojis."}]$a4$::jsonb
 )
 ON CONFLICT (slug) DO NOTHING;
 
@@ -408,12 +421,13 @@ $f4_1$, 2),
 | Almoço | | | | |
 | Noite | | | | |
 
-Linhas sem medicamento ficam de fora ou marcadas como "nenhum". Não crie horário que a prescrição não indicou.
+As três linhas (Manhã, Almoço e Noite) aparecem sempre, como pede o agente. Horário sem medicamento: "Nenhum medicamento neste horário". Não crie horário que a prescrição não indicou para um medicamento.
 $f4_2$, 3),
   ('checklist/conferencia-final.md', $f4_3$<!-- quando: antes de enviar o guia -->
 # Conferência final
 
-- [ ] Tabela com só os medicamentos, doses e horários da prescrição.
+- [ ] Tabela com Manhã, Almoço e Noite, só com os medicamentos, doses e horários da prescrição.
+- [ ] Condição metabólica com orientação alimentar geral.
 - [ ] Nenhuma troca, soma ou ajuste de medicamento sugerido ao paciente.
 - [ ] Termos técnicos explicados; analogias fiéis.
 - [ ] Sinais de alerta calmos; sem alarmismo.
