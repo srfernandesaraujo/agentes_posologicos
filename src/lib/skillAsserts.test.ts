@@ -111,4 +111,17 @@ describe("trechos_do_usuario, comparacao_numerica e fator na soma", () => {
     expect(runAsserts(r, "| a | 6 |\n| b | 7 |\n| c | 8 |\nNota geral: 7,0/10")).toEqual([]);
     expect(runAsserts(r, "| a | 6 |\n| b | 7 |\n| c | 8 |\nNota geral: 8,0/10")).toHaveLength(1);
   });
+  it("limite por bloco (palavras por slide e caracteres por descrição)", () => {
+    const r = normalizeAsserts([{ type: "limite_por_bloco", separador: "SLIDE\\s+(\\d+)\\s+de", de: "Texto principal:", ate: "Direção visual", max_palavras: 8, message: "Slide com texto demais" }]);
+    const ok = "SLIDE 1 de 2\nTexto principal: Uma frase curta aqui\nDireção visual: layout com muitas palavras que não contam para o limite do texto";
+    expect(runAsserts(r, ok)).toEqual([]);
+    const bad = ok + "\nSLIDE 2 de 2\nTexto principal: um dois três quatro cinco seis sete oito nove dez\nDireção visual: x";
+    const issues = runAsserts(r, bad);
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain("bloco 2: 10 palavras");
+    const c = normalizeAsserts([{ type: "limite_por_bloco", separador: "Descrição:", ate: "Timestamps", max_caracteres: 20, message: "Descrição longa" }]);
+    expect(runAsserts(c, "Descrição: curta\nTimestamps")).toEqual([]);
+    expect(runAsserts(c, "Descrição: " + "a".repeat(40) + "\nTimestamps")).toHaveLength(1);
+    expect(runAsserts(c, "sem blocos")).toEqual([]);
+  });
 });

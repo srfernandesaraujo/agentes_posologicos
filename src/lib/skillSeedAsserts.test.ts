@@ -6,7 +6,7 @@ import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/s
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -226,5 +226,101 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, f1 + "\nExame técnico: 4-8 anos").length).toBe(1);
     expect(runAsserts(r, f1 + "\npatft.uspto.gov").length).toBe(1);
     expect(runAsserts(r, f1.replace("NIT", "núcleo")).length).toBe(1);
+  });
+  it("lote 8: roteiro de reels (dados marcados, 3 roteiros, duração)", () => {
+    const r = rules("roteiro-reels-tempo-e-fonte");
+    const ok = [
+      "🎬 ROTEIRO: Mito do genérico",
+      "| Duração estimada | 45 segundos |",
+      "🎣 GANCHO (0-3 segundos)", "**Opção A**", "**Opção B**", "**Opção C**",
+      "📜 ROTEIRO TIMESTAMPADO", "| 0:00-0:03 | cena | Você sabia? | texto |",
+      "🏷️ OTIMIZAÇÃO PARA ALGORITMO", "**Hashtags (3 camadas):**", "- 🔴 Alto volume: #saude", "- 🟡 Nicho: #farmacia", "- 🟢 Micro: #generico",
+      "**Melhor horário para postar:** teste no seu perfil",
+      "🖼️ SUGESTÃO DE THUMBNAIL/CAPA", "📚 REFERÊNCIA CIENTÍFICA", "- Diretriz X (2023) — VERIFICAR antes de publicar", "⚠️ Disclaimer sugerido: conteúdo educativo",
+      "💡 DICAS DE GRAVAÇÃO", "5. Gerar calendário semanal de conteúdo",
+    ].join("\n");
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, ok + "\nGenéricos funcionam em 80% dos casos").length).toBe(1);
+    expect(runAsserts(r, ok + "\nGenéricos funcionam em 80% dos casos (verificar)")).toEqual([]);
+    expect(runAsserts(r, ok + "\nEsse remédio garante o resultado").length).toBe(1);
+    expect(runAsserts(r, ok.replace("**Opção C**", "")).length).toBe(1);
+    expect(runAsserts(r, ok + "\n🎬 ROTEIRO: B\n🎬 ROTEIRO: C\n🎬 ROTEIRO: D").length).toBe(1);
+    expect(runAsserts(r, ok.replace("45 segundos", "120 segundos")).length).toBe(1);
+  });
+  it("lote 8: carrossel (slides, palavras por slide, hashtags, previsão)", () => {
+    const r = rules("carrossel-instagram-slides-curtos");
+    const slide = (n: number, total: number, txt = "Frase curta do slide") => `📄 SLIDE ${n} de ${total} — FUNÇÃO\n**Texto principal:**\n${txt}\n**Direção visual:**\n- Layout: coluna única com ícone grande no topo`;
+    const build = (n: number, txt?: string) => ["🎨 DIREÇÃO VISUAL GERAL", ...Array.from({ length: n }, (_, i) => slide(i + 1, n, txt)), "📝 LEGENDA COMPLETA", "**Hashtags:** #saude #farmacia #uso #dicas #bula", "📱 VARIAÇÃO PARA STORIES", "📊 PREVISÃO DE PERFORMANCE", "| Saves | alto | tema útil |", "1. Criar outro carrossel sobre tema relacionado"].join("\n");
+    expect(runAsserts(r, build(7))).toEqual([]);
+    expect(runAsserts(r, build(11)).length).toBe(1);
+    expect(runAsserts(r, build(4)).length).toBe(1);
+    const longTxt = Array.from({ length: 60 }, (_, i) => `palavra${i}`).join(" ");
+    const bad = runAsserts(r, build(7, longTxt));
+    expect(bad).toHaveLength(1);
+    expect(bad[0].message).toContain("palavras");
+    expect(runAsserts(r, build(7).replace("#saude #farmacia #uso", Array.from({ length: 11 }, (_, i) => `#tag${i}`).join(" "))).length).toBe(1);
+    expect(runAsserts(r, build(7).replace("| Saves | alto |", "| Saves | 1.200 |")).length).toBe(1);
+    expect(runAsserts(r, build(7).replace("Frase curta do slide", "40% dos pacientes erram")).length).toBe(1);
+  });
+  it("lote 8: e-book (páginas, prova social, depoimento, aviso)", () => {
+    const r = rules("ebook-lead-magnet-sem-promessa");
+    const ok = ["📘 E-BOOK: Guia", "📊 FICHA TÉCNICA", "| Páginas estimadas | 12 |", "🎨 DIREÇÃO VISUAL", "📑 SUMÁRIO", "📖 CAPÍTULO 1: A", "Páginas estimadas: 6", "📖 CAPÍTULO 2: B", "Páginas estimadas: 6", "📄 PÁGINA DE CAPTURA", "**Headline:** x", "**Prova social sugerida:** depoimento real de leitores", "**CTA do botão:** Baixar", "**Campos do formulário:** nome e e-mail", "📧 SEQUÊNCIA DE 3 E-MAILS PÓS-DOWNLOAD", "E-mail 1", "E-mail 2", "E-mail 3", "Material educativo; não substitui a avaliação profissional. Verifique as referências.", "1. Expandir um capítulo específico"].join("\n");
+    expect(runAsserts(r, ok, { userText: "tema: guia de adesão" })).toEqual([]);
+    expect(runAsserts(r, ok.replace("| 12 |", "| 20 |")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("| Páginas estimadas | 12 |", "| Páginas estimadas | 34 |").replace(/Páginas estimadas: 6/g, "Páginas estimadas: 17")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("depoimento real de leitores", "mais de 2.500 downloads"), { userText: "tema: guia" }).length).toBe(1);
+    expect(runAsserts(r, ok + "\n— Maria S., farmacêutica").length).toBe(1);
+    expect(runAsserts(r, ok.replace("Material educativo; não substitui a avaliação profissional. Verifique", "Confira")).length).toBeGreaterThanOrEqual(1);
+  });
+  it("lote 8: newsletter (variações, preheader, descadastro, metas)", () => {
+    const r = rules("newsletter-email-etico-e-medido");
+    const ok = ["📧 E-MAIL: x", "🎯 SUBJECT LINES (3 variações A/B)", "| A | Assunto um | curiosidade | alta |", "| B | Assunto dois | benefício | média |", "| C | Assunto três | urgência | média |", "**Preview text (preheader):**", "Resumo curto da edição de hoje", "📝 CORPO DO E-MAIL", "P.S.: veja o artigo", "Para sair da lista, use o link de descadastramento no rodapé.", "📊 MÉTRICAS E SEGMENTAÇÃO", "| Taxa de abertura | definir com base no seu histórico | subject |", "**Segmentação sugerida:**", "**Melhor dia/horário:** teste", "🤖 AUTOMAÇÃO SUGERIDA", "1. Criar a próxima edição da newsletter"].join("\n");
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, ok.replace("definir com base no seu histórico", "25%")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("| C | Assunto três | urgência | média |", "| C | Assunto três | urgência | média |\n| D | Assunto quatro | x | y |")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("Resumo curto da edição de hoje", "x".repeat(95))).length).toBe(1);
+    expect(runAsserts(r, ok.replace("Para sair da lista, use o link de descadastramento no rodapé.", "Obrigado.")).length).toBe(1);
+  });
+  it("lote 8: landing page (números só do usuário, depoimento, checklist)", () => {
+    const r = rules("landing-page-copy-sem-promessa-falsa");
+    const sec = (n: number, nome: string, corpo = "texto sem números") => `SEÇÃO ${n}: ${nome}\nObjetivo: x\n${corpo}`;
+    const nomes = ["HERO", "PROBLEMA", "SOLUÇÃO", "BENEFÍCIOS", "MÓDULOS", "PARA QUEM É", "PARA QUEM NÃO É", "SOBRE O AUTOR", "PROVA SOCIAL", "BÔNUS", "OFERTA + PREÇO", "GARANTIA", "FAQ", "URGÊNCIA"];
+    const build = (over: Record<string, string> = {}) => nomes.map((n, i) => sec(i + 1, n, over[n])).join("\n") + "\nVERSÃO MOBILE\nCHECKLIST DE CONVERSÃO\n| Pixel de rastreamento | ⬜ |\n1. Otimizar seção específica da landing page";
+    const user = "Curso X por R$ 497 em 12x. Garantia de 7 dias. 300 alunos nas últimas turmas.";
+    expect(runAsserts(r, build(), { userText: user })).toEqual([]);
+    expect(runAsserts(r, build({ "OFERTA + PREÇO": "De R$ 997 por R$ 497" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build({ "OFERTA + PREÇO": "Por R$ 497 em 12x" }), { userText: user })).toEqual([]);
+    expect(runAsserts(r, build({ GARANTIA: "Garantia de 30 dias" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build({ "PROVA SOCIAL": "Mais de 2.000 alunos" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build({ "PROVA SOCIAL": "300 alunos" }), { userText: user })).toEqual([]);
+    expect(runAsserts(r, build({ HERO: "Aprenda em 30 dias" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build({ URGÊNCIA: "Restam 20 vagas" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build({ "PROVA SOCIAL": "“Mudou minha rotina” — Maria S., farmacêutica" }), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build().replace("| Pixel de rastreamento | ⬜ |", "| Pixel de rastreamento | ✅ |"), { userText: user }).length).toBe(1);
+    expect(runAsserts(r, build().replace("GARANTIA", "GARANTIA").replace("BENEFÍCIOS\nObjetivo: x\ntexto sem números", "BENEFÍCIOS\nObjetivo: x\nRenda garantida para você"), { userText: user }).length).toBe(1);
+  });
+  it("lote 8: podcast (duração, show notes, 12 peças, audiogramas)", () => {
+    const r = rules("podcast-roteiro-e-multiplicacao");
+    const rows = Array.from({ length: 12 }, (_, i) => `| ${i + 1} | YouTube | Short | x | ⬜ |`).join("\n");
+    const ok = ["🎙️ EPISÓDIO: x", "📊 FICHA TÉCNICA", "| Duração estimada | 43 minutos |", "📜 ROTEIRO TIMESTAMPADO", "| 40:00-42:00 | CTA | x | y |", "| 42:00-43:00 | Encerramento | x | y |", "📝 SHOW NOTES (SEO OTIMIZADO)", "**Título SEO:** x", "**Descrição (max 4000 caracteres):**", "Descrição curta do episódio.", "**Timestamps:**", "- 0:00 — intro", "🔄 TABELA DE MULTIPLICAÇÃO DE CONTEÚDO", rows, "🎵 3 AUDIOGRAMAS SUGERIDOS", "**Audiograma 1**", "- Frase-chave prevista no roteiro; confirmar após gravar", "**Audiograma 2**", "**Audiograma 3**", "Peça ao autor para verificar os dados científicos.", "1. Criar roteiro do próximo episódio (série temática)"].join("\n");
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, ok.replace("43 minutos", "45 minutos")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("43 minutos", "40 minutos")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("| 12 | YouTube | Short | x | ⬜ |", "")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("Descrição curta do episódio.", "a".repeat(4100))).length).toBe(1);
+    expect(runAsserts(r, ok + "\nVocê vai chegar a 10 mil downloads").length).toBe(1);
+    expect(runAsserts(r, ok.replace("prevista no roteiro; confirmar após gravar", "citação exata")).length).toBe(1);
+  });
+  it("lote 8: kit do YouTube (limites, capítulos, métricas)", () => {
+    const r = rules("youtube-kit-sem-metrica-inventada");
+    const ok = ["1) EMBALAGEM", "**Título 1:** Como usar o remédio certo", "**Título 2:** Erros comuns", "**Título 3:** Você faz isso?", "**Thumbnail:** rosto e texto curto", "2) ROTEIRO ESTRUTURADO", "Gancho", "Contexto", "Desenvolvimento", "Quebra de Padrão", "CTA", "3) METADADOS SEO", "**Descrição:** Resumo do vídeo.", "**Capítulos:**", "00:00 Intro", "01:10 Erro 1", "03:20 Erro 2", "**Tags:** saúde, remédio, farmácia", "", "4) ESTRATÉGIA DE PERFORMANCE", "Acompanhe o CTR no YouTube Studio e compare com seus vídeos anteriores.", "1. Adaptar para Shorts"].join("\n");
+    expect(runAsserts(r, ok)).toEqual([]);
+    expect(runAsserts(r, ok.replace("Como usar o remédio certo", "x".repeat(110))).length).toBe(1);
+    expect(runAsserts(r, ok.replace("00:00 Intro", "00:05 Intro")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("01:10 Erro 1\n03:20 Erro 2\n", "")).length).toBe(1);
+    expect(runAsserts(r, ok.replace("saúde, remédio, farmácia", "tag, ".repeat(120))).length).toBe(1);
+    expect(runAsserts(r, ok.replace("Resumo do vídeo.", "y".repeat(5100))).length).toBe(1);
+    expect(runAsserts(r, ok.replace("Acompanhe o CTR", "Meta de CTR de 5-8%. Acompanhe o CTR")).length).toBeGreaterThanOrEqual(1);
+    expect(runAsserts(r, ok + "\nEsse tratamento reduz 40% do risco").length).toBe(1);
   });
 });

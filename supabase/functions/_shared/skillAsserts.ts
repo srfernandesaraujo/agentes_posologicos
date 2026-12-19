@@ -22,6 +22,8 @@ export type AssertRule = { quando?: string } & (
   /** Compara o grupo 1 de `pattern_a` com o de `pattern_b` (`op`: <=, >=, < ou >). Se um deles não aparecer, não se aplica. */
   | { type: "comparacao_numerica"; pattern_a: string; pattern_b: string; op: "<=" | ">=" | "<" | ">"; message: string }
   /** A contagem de palavras declarada na resposta (grupo 1 de `pattern`) tem que bater com as palavras reais da região entre `inicio` e `fim`. */
+  /** Limite de tamanho por bloco repetido (ex.: cada slide, cada descrição). Cada ocorrência de `separador` abre um bloco que vai até a próxima; dentro dele conta-se o trecho entre `de` e `ate` (regex opcionais). */
+  | { type: "limite_por_bloco"; separador: string; de?: string; ate?: string; max_palavras?: number; max_caracteres?: number; message: string }
   | { type: "palavras_declaradas"; inicio: string; fim: string; pattern: string; tolerancia_pct?: number; message: string }
 );
 
@@ -79,6 +81,10 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
       case "comparacao_numerica":
         if (typeof r.message === "string" && ["<=", ">=", "<", ">"].includes(r.op) && safeRegex(r.pattern_a) && safeRegex(r.pattern_b))
           out.push({ type: r.type, pattern_a: r.pattern_a, pattern_b: r.pattern_b, op: r.op, message: r.message });
+        break;
+      case "limite_por_bloco":
+        if (typeof r.message === "string" && safeRegex(r.separador) && (r.de === undefined || safeRegex(r.de)) && (r.ate === undefined || safeRegex(r.ate)) && (Number.isFinite(r.max_palavras) || Number.isFinite(r.max_caracteres)))
+          out.push({ type: r.type, separador: r.separador, de: r.de, ate: r.ate, max_palavras: Number.isFinite(r.max_palavras) ? r.max_palavras : undefined, max_caracteres: Number.isFinite(r.max_caracteres) ? r.max_caracteres : undefined, message: r.message });
         break;
       case "palavras_declaradas":
         if (typeof r.message === "string" && safeRegex(r.inicio) && safeRegex(r.fim) && safeRegex(r.pattern))
@@ -217,6 +223,24 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
         if (!Number.isFinite(a) || !Number.isFinite(b)) break;
         const ok = r.op === "<=" ? a <= b : r.op === ">=" ? a >= b : r.op === "<" ? a < b : a > b;
         if (!ok) push(`${r.message} (${String(a).replace(".", ",")} ${r.op === "<=" ? "deveria ser no máximo" : r.op === ">=" ? "deveria ser no mínimo" : r.op === "<" ? "deveria ser menor que" : "deveria ser maior que"} ${String(b).replace(".", ",")}).`);
+        break;
+      }
+      case "limite_por_bloco": {
+        const sep = safeRegex(r.separador, "gim");
+        if (!sep) break;
+        const marks = [...text.matchAll(sep)];
+        const over: string[] = [];
+        marks.forEach((m, i) => {
+          let block = text.slice(m.index! + m[0].length, i + 1 < marks.length ? marks[i + 1].index : undefined);
+          if (r.de) { const d = safeRegex(r.de)?.exec(block); if (!d) return; block = block.slice(d.index + d[0].length); }
+          if (r.ate) { const a = safeRegex(r.ate)?.exec(block); if (a) block = block.slice(0, a.index); }
+          const label = String(m[1] ?? i + 1);
+          const words = (block.replace(/[*_#>|`]/g, " ").match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
+          const chars = block.trim().length;
+          if (r.max_palavras !== undefined && words > r.max_palavras) over.push(`bloco ${label}: ${words} palavras (máx. ${r.max_palavras})`);
+          else if (r.max_caracteres !== undefined && chars > r.max_caracteres) over.push(`bloco ${label}: ${chars} caracteres (máx. ${r.max_caracteres})`);
+        });
+        if (over.length) push(`${r.message} (${over.slice(0, 6).join("; ")}).`);
         break;
       }
       case "palavras_declaradas": {
