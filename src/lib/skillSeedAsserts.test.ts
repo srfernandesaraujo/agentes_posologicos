@@ -6,7 +6,7 @@ import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/s
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -322,5 +322,74 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, ok.replace("Resumo do vídeo.", "y".repeat(5100))).length).toBe(1);
     expect(runAsserts(r, ok.replace("Acompanhe o CTR", "Meta de CTR de 5-8%. Acompanhe o CTR")).length).toBeGreaterThanOrEqual(1);
     expect(runAsserts(r, ok + "\nEsse tratamento reduz 40% do risco").length).toBe(1);
+  });
+
+  it("lote 9: auditor de prescrição", () => {
+    const r = rules("auditoria-prescricao-sem-dado-inventado");
+    const ok = ["RELATÓRIO DE AUDITORIA DE PRESCRIÇÃO", "1) RESUMO DA PRESCRIÇÃO ANALISADA", "| Medicamento | Dose | Via | Frequência |", "| Metformina | 850 mg | VO | 12/12h |", "2) ALERTAS DE SEGURANÇA", "🔴 CRÍTICO", "- Par: A + B", "  Mecanismo: x", "  Risco: y", "  Conduta: z", "🟡 MODERADO", "🟢 INFORMATIVO", "3) ANÁLISE DE DOSES", "4) DUPLICIDADES TERAPÊUTICAS", "5) PLANO DE INTERVENÇÃO FARMACÊUTICA", "6) REFERÊNCIAS E FONTES DE CONSULTA", "1. Analisar outra prescrição"].join("\n");
+    const user = "Metformina 850 mg VO 12/12h";
+    expect(runAsserts(r, ok, { userText: user })).toEqual([]);
+    expect(runAsserts(r, ok.replace("850 mg", "1000 mg"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok.replace("  Conduta: z", ""), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok + "\nPMID: 12345678", { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok.replace("1. Analisar outra prescrição", ""), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok.replace("850 mg", "1000 mg"), {})).toEqual([]);
+  });
+  it("lote 9: conciliador (risco por linha e totais)", () => {
+    const r = rules("conciliacao-medicamentosa-com-semaforo");
+    const base = (tot: number, c: number, a: number, h: number, row = "| 2 | Insulina | 10 UI | 8 UI | Dose diferente | 🔴 | confirmar |") => ["### 🔄 Conciliação Medicamentosa — Quadro Comparativo", "| # | Medicamento | Uso | Atual | Discrepância | Risco | Ação |", "|---|---|---|---|---|---|---|", "| 1 | Losartana | 50 mg | 50 mg | nenhuma | 🟢 | ok |", row, "**Tipos de Discrepância Identificadas:**", "### 📊 Resumo da Conciliação", "| Indicador | Quantidade |", "|---|---|", `| Total de medicamentos analisados | ${tot} |`, `| Medicamentos conciliados (🟢) | ${c} |`, `| Discrepâncias com atenção (🟡) | ${a} |`, `| Discrepâncias de alto risco (🔴) | ${h} |`, "### 🔴 ALERTAS DE ALTA VIGILÂNCIA", "### ⚠️ Medicamentos que NÃO Devem ser Suspensos Abruptamente", "### 💡 Recomendações ao Prescritor", "1. Detalhar uma discrepância específica"].join("\n");
+    expect(runAsserts(r, base(2, 1, 0, 1))).toEqual([]);
+    expect(runAsserts(r, base(3, 1, 0, 1))).toHaveLength(1);
+    expect(runAsserts(r, base(2, 1, 0, 1, "| 2 | Insulina | 10 UI | 8 UI | Dose diferente | alto | confirmar |"))).toHaveLength(1);
+    expect(runAsserts(r, base(2, 1, 0, 1).replace("1. Detalhar uma discrepância específica", ""))).toHaveLength(1);
+  });
+  it("lote 9: farmacovigilância (Naranjo coerente)", () => {
+    const r = rules("farmacovigilancia-naranjo-e-vigimed");
+    const make = (pts: number[], total: number, cat: string, ident = "| Idade | 45 anos |") => ["### 📋 Algoritmo de Causalidade de Naranjo", "| # | Pergunta | Sim (+) | Não (-) | Desc (0) | Resposta | Pontos |", "|---|---|---|---|---|---|---|", ...pts.map((p, i) => `| ${i + 1} | Pergunta | +1 | 0 | 0 | Sim | ${p >= 0 ? "+" + p : p} |`), `**Pontuação Total: ${total} pontos**`, `**Classificação: ${cat}**`, "### 🏥 Classificação OMS de Gravidade", "### 🏷️ Código MedDRA Sugerido", "### 📋 Rascunho de Notificação — Padrão ANVISA/VigiMed", "**1. IDENTIFICAÇÃO DO PACIENTE**", ident, "**2. MEDICAMENTO SUSPEITO**", "**3. REAÇÃO ADVERSA**", "**4. MEDICAMENTOS CONCOMITANTES**", "**5. CAUSALIDADE**", "1. Avaliar outra suspeita de RAM"].join("\n");
+    const user = "Paciente de 45 anos";
+    const p7 = [1, 2, 1, 0, 2, 0, 0, 0, 1, 0];
+    expect(runAsserts(r, make(p7, 7, "Provável"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make(p7, 8, "Provável"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(p7, 7, "Possível"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make([1, 2, 1, 2, 2, 0, 0, 0, 1, 0], 9, "Provável"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make([1, 2, 1, 0, 0, 0, 0, 0, 0, 0], 4, "Possível"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make([0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, "Possível"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(p7, 7, "Provável", "| Lote | 48213 |"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(p7, 7, "Provável") + "\nMedDRA 10012735", { userText: user })).toHaveLength(1);
+  });
+  it("lote 9: cardiovascular (risco, classe e dados usados)", () => {
+    const r = rules("risco-cardiovascular-e-interacoes-sem-dado-assumido");
+    const head = (risco: string, classe: string, extra = "Dados usados: idade 55, PAS 140, HDL 45. Modelo: ASCVD (Pooled Cohort).") => ["RELATÓRIO DE INTERVENÇÃO CLÍNICA", "1) ESTRATIFICAÇÃO DE RISCO", `Risco estimado em 10 anos: ${risco}`, `Classificação: ${classe}`, extra, "2) MATRIZ DE ALERTAS DE INTERAÇÃO", "3) ANÁLISE DE POLIFARMÁCIA", "4) PLANO DE AÇÃO CONSOLIDADO", "Agora posso te ajudar com:"].join("\n");
+    const user = "Homem 55 anos, PAS 140, colesterol total 210, HDL 45, não fuma, sem diabetes";
+    expect(runAsserts(r, head("12,4%", "Intermediário"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("4,2%", "Baixo"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("23%", "Alto"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("12,4%", "Alto"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, head("4,2%", "Intermediário"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, head("23%", "Intermediário"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, head("Risco não calculado: faltam HDL e PAS", "—", "Dados faltantes."), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("12,4%", "Intermediário", "Modelo: ASCVD."), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, head("12,4%", "Intermediário", "Dados usados: idade 55, PAS 160, HDL 45. Modelo: ASCVD."), { userText: user })).toHaveLength(1);
+  });
+  it("lote 9: educador de crônicas", () => {
+    const r = rules("guia-paciente-cronico-sem-alterar-prescricao");
+    const ok = ["SEU GUIA PERSONALIZADO DE TRATAMENTO", "1) ENTENDENDO SUA CONDIÇÃO", "2) SUA ROTINA DE MEDICAÇÃO", "| MANHÃ | Losartana | 50 mg | com água |", "3) O QUE VOCÊ PODE SENTIR NOS PRIMEIROS DIAS", "4) O QUE VOCÊ NÃO DEVE FAZER", "5) SINAIS DE ALERTA – PROCURE ATENDIMENTO", "6) MENSAGEM FINAL DE ENCORAJAMENTO", "Agora posso te ajudar com:"].join("\n");
+    const user = "Losartana 50 mg pela manhã";
+    expect(runAsserts(r, ok, { userText: user })).toEqual([]);
+    expect(runAsserts(r, ok.replace("50 mg", "100 mg"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok + "\nSe sentir mal, aumente a dose.", { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok + "\nSem isso você pode morrer.", { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, ok + "\n" + "😀".repeat(25), { userText: user })).toHaveLength(1);
+  });
+  it("lote 9: fact-checker", () => {
+    const r = rules("fact-check-saude-veredito-e-fonte");
+    const words = (n: number) => Array.from({ length: n }, () => "palavra").join(" ");
+    const mk = (ver: string, roteiro = words(120)) => ["KIT DE REFUTAÇÃO RÁPIDA", `VEREDITO: ${ver}`, "O QUE ESTÃO DIZENDO: x", "POR QUE ESTÁ ERRADO: y", "BASE CIENTÍFICA: revisão sistemática; conferir a fonte antes de publicar", "ROTEIRO 60s:", roteiro, "IDEIA VISUAL: z", "FALÁCIA IDENTIFICADA: apelo à natureza", "1. Roteiro YouTube longo"].join("\n");
+    expect(runAsserts(r, mk("❌ FALSO"))).toEqual([]);
+    expect(runAsserts(r, mk("talvez"))).toHaveLength(1);
+    expect(runAsserts(r, mk("❌ FALSO").replace("revisão sistemática", "estudo (PMID: 3456789)"))).toHaveLength(1);
+    expect(runAsserts(r, mk("❌ FALSO").replace("revisão sistemática", "redução de 40% no risco"))).toHaveLength(1);
+    expect(runAsserts(r, mk("❌ FALSO").replace("revisão sistemática", "redução de 40% (verificar) no risco"))).toEqual([]);
+    expect(runAsserts(r, mk("❌ FALSO", words(260)))).toHaveLength(1);
   });
 });
