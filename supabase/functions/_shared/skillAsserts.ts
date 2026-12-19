@@ -16,7 +16,7 @@ export type AssertRule = { quando?: string } & (
   /** O número de ocorrências de `pattern` tem que ser igual ao de `pattern_b` (ex.: toda questão tem gabarito). Se nenhuma ocorrer, não se aplica. */
   | { type: "contagem_igual"; pattern: string; pattern_b: string; flags?: string; message: string }
   /** Os números da resposta (ou da região entre `inicio` e `fim`) têm que existir no texto escrito pelo usuário (tradução não muda valor; narrativa não inventa contagem). Números de `ignorar` e com menos de `min_digitos` dígitos não contam. Sem texto do usuário (arquivo anexado, por exemplo): não se aplica. */
-  | { type: "numeros_da_origem"; inicio?: string; fim?: string; ignorar?: string[]; min_digitos?: number; message: string }
+  | { type: "numeros_da_origem"; inicio?: string; fim?: string; somente?: string; ignorar?: string[]; min_digitos?: number; message: string }
   /** Em tabelas Markdown cujo cabeçalho casa com `cabecalho`, o texto da coluna `coluna` (padrão: a primeira) tem que ser trecho literal do que o usuário escreveu (ignora maiúsculas, acentos e pontuação; "[...]" separa trechos). Sem texto do usuário: não se aplica. */
   | { type: "trechos_do_usuario"; cabecalho: string; coluna?: string; min_chars?: number; message: string }
   /** Compara o grupo 1 de `pattern_a` com o de `pattern_b` (`op`: <=, >=, < ou >). Se um deles não aparecer, não se aplica. */
@@ -71,8 +71,8 @@ export function normalizeAsserts(raw: unknown): AssertRule[] {
         if (typeof r.message === "string" && safeRegex(r.pattern, r.flags) && safeRegex(r.pattern_b, r.flags)) out.push({ type: r.type, pattern: r.pattern, pattern_b: r.pattern_b, flags: r.flags, message: r.message });
         break;
       case "numeros_da_origem":
-        if (typeof r.message === "string" && (r.inicio === undefined || safeRegex(r.inicio)) && (r.fim === undefined || safeRegex(r.fim)))
-          out.push({ type: r.type, inicio: r.inicio, fim: r.fim, ignorar: Array.isArray(r.ignorar) ? r.ignorar.filter((x: any) => typeof x === "string").slice(0, 30) : undefined, min_digitos: Number.isFinite(r.min_digitos) ? r.min_digitos : undefined, message: r.message });
+        if (typeof r.message === "string" && (r.inicio === undefined || safeRegex(r.inicio)) && (r.fim === undefined || safeRegex(r.fim)) && (r.somente === undefined || safeRegex(r.somente)))
+          out.push({ type: r.type, inicio: r.inicio, fim: r.fim, somente: r.somente, ignorar: Array.isArray(r.ignorar) ? r.ignorar.filter((x: any) => typeof x === "string").slice(0, 30) : undefined, min_digitos: Number.isFinite(r.min_digitos) ? r.min_digitos : undefined, message: r.message });
         break;
       case "trechos_do_usuario":
         if (typeof r.message === "string" && safeRegex(r.cabecalho) && (r.coluna === undefined || safeRegex(r.coluna)))
@@ -183,7 +183,10 @@ export function runAsserts(rules: AssertRule[], text: string, ctx: AssertContext
         const skip = new Set((r.ignorar || []).flatMap((x) => numberTokens(x)));
         const minD = r.min_digitos ?? 2;
         const bad = new Set<string>();
-        for (const tok of numberTokens(region)) {
+        // `somente`: só contam os trechos que casam com a regex (ex.: valores em R$), ignorando o resto da região.
+        const somente = r.somente ? safeRegex(r.somente, "gi") : null;
+        const scoped = somente ? (region.match(somente) || []).join("\n") : region;
+        for (const tok of numberTokens(scoped)) {
           const intPart = tok.split(".")[0];
           if (skip.has(tok) || (!tok.includes(".") && intPart.length < minD) || have.has(tok)) continue;
           bad.add(tok);

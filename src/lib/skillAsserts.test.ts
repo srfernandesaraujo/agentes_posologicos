@@ -124,4 +124,11 @@ describe("trechos_do_usuario, comparacao_numerica e fator na soma", () => {
     expect(runAsserts(c, "Descrição: " + "a".repeat(40) + "\nTimestamps")).toHaveLength(1);
     expect(runAsserts(c, "sem blocos")).toEqual([]);
   });
+
+  it("numeros_da_origem com somente: só conta os trechos que casam (valores em R$)", () => {
+    const r = normalizeAsserts([{ type: "numeros_da_origem", inicio: "OFERTA", fim: "GARANTIA", somente: "R\\$\\s*\\d[\\d.,]*|\\d+\\s*x\\b", ignorar: ["100"], min_digitos: 1, message: "preço inventado" }]);
+    const ctx = { userText: "Preço: R$ 497 em até 12x" };
+    expect(runAsserts(r, "OFERTA\nR$ 497 ou 12x. Inclui 9 módulos e 5 casos.\nGARANTIA", ctx)).toEqual([]);
+    expect(runAsserts(r, "OFERTA\nDe R$ 697 por R$ 497.\nGARANTIA", ctx)).toHaveLength(1);
+  });
 });
