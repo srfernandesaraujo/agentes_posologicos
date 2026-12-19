@@ -268,13 +268,23 @@ const calcNaranjo: SkillTool = {
   title: "Escala de causalidade de Naranjo (RAM)",
   description: "Pontua as 10 perguntas da escala de Naranjo e classifica a causalidade (definida ≥ 9, provável 5–8, possível 1–4, duvidosa ≤ 0). Só inclua respostas que o usuário informou.",
   params: naranjoParams,
-  missing: (p) => naranjoParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  // Pergunta sem dado vale "não sei" (0 ponto): só bloqueia se nenhuma foi respondida, para não travar o relatório do agente.
+  missing: (p) => (naranjoParams.some((q) => has(p[q.name])) ? [] : ["ao menos uma resposta da escala"]),
   run(p) {
-    const answers = naranjoParams.map((q) => p[q.name] as "sim" | "nao" | "nao_sei");
+    const answers = naranjoParams.map((q) => (has(p[q.name]) ? p[q.name] : "nao_sei") as "sim" | "nao" | "nao_sei");
     const { score, category } = naranjoScore(answers);
+    const unknown = answers.map((a, i) => (a === "nao_sei" ? i + 1 : 0)).filter(Boolean);
+    const itens = answers.map((a, i) => {
+      const pts = a === "sim" ? NARANJO[i].yes : a === "nao" ? NARANJO[i].no : 0;
+      return `Pergunta ${i + 1} = ${a === "sim" ? "Sim" : a === "nao" ? "Não" : "Desconhecido"} (${pts > 0 ? "+" : ""}${pts})`;
+    });
     return {
-      ok: true, warnings: ["Respostas \"não sei\" valem 0 ponto. A escala apoia a avaliação; não substitui o julgamento clínico."],
-      results: [`Pontuação = ${score}`, `Causalidade = ${category}`],
+      ok: true,
+      warnings: [
+        "Respostas \"não sei\" valem 0 ponto. A escala apoia a avaliação; não substitui o julgamento clínico.",
+        ...(unknown.length ? [`Perguntas sem dado informado (contadas como Desconhecido, 0 ponto): ${unknown.join(", ")}.`] : []),
+      ],
+      results: [...itens, `Pontuação = ${score}`, `Causalidade = ${category}`],
       formula: "Naranjo et al. (1981): soma dos pontos das 10 perguntas; ≥ 9 definida, 5–8 provável, 1–4 possível, ≤ 0 duvidosa",
     };
   },

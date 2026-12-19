@@ -23,6 +23,15 @@ describe("skillTools: fórmulas", () => {
     expect(calvertDoseMg(5, 80)).toEqual({ doseMg: 525, gfrUsed: 80, capped: false });
     expect(calvertDoseMg(5, 140)).toEqual({ doseMg: 750, gfrUsed: 125, capped: true });
   });
+  it("Naranjo: pergunta sem dado vale 0 e não trava o cálculo", () => {
+    const out = runToolCalls([{ tool: "calc_naranjo", params: { q2: "sim", q3: "sim", q5: "nao", q10: "sim" } }]);
+    expect(out).toContain("<RESULTADOS_CALCULADOS>");
+    expect(out).not.toContain("<DADOS_PENDENTES_CALCULO>");
+    expect(out).toContain("Pontuação = 6");
+    expect(out).toContain("Pergunta 4 = Desconhecido (0)");
+    expect(out).toContain("sem dado informado");
+    expect(runToolCalls([{ tool: "calc_naranjo", params: {} }])).toContain("<DADOS_PENDENTES_CALCULO>");
+  });
   it("Naranjo", () => {
     const a = ["sim", "sim", "sim", "nao_sei", "nao", "nao_sei", "nao_sei", "nao_sei", "nao", "sim"] as const;
     expect(naranjoScore([...a])).toEqual({ score: 7, category: "provável" });

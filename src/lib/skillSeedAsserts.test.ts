@@ -365,6 +365,9 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, head("12,4%", "Intermediário"), { userText: user })).toEqual([]);
     expect(runAsserts(r, head("4,2%", "Baixo"), { userText: user })).toEqual([]);
     expect(runAsserts(r, head("23%", "Alto"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("**~38%**", "**Alto**"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("12,4%", "Intermediário").replace("PLANO DE AÇÃO", "PLANO DE ACTION"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, head("**~12%**", "**Alto**"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, head("12,4%", "Alto"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, head("4,2%", "Intermediário"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, head("23%", "Intermediário"), { userText: user })).toHaveLength(1);
