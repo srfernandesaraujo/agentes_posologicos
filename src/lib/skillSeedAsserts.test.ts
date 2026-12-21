@@ -467,4 +467,29 @@ describe("asserts das skills seed", () => {
     expect(combo.map((x: any) => x.name)).toEqual(["generic_name", "componente_b"]);
     expect(buildUrl(pick("u2"), { generic_name: "amoxicillin", componente_b: "clavulanate" }).url).toContain("%22amoxicillin%22%20AND%20openfda.generic_name:%22clavulanate%22");
   });
+
+  it("lote 13: comparador de medicamentos (sem preço, RENAME a conferir, números só das bulas)", () => {
+    const r = rules("comparador-medicamentos-bulas-fda-consultadas");
+    const dados = "[Bula FDA: comparacao - generic_name=\"losartan\"]\nPosologia: usual starting dose 50 mg once daily. Meia: terminal half-life of 2 hours; E-3174 6 to 9 hours.\n[Bula FDA: comparacao - generic_name=\"enalapril\"]\nPosologia: 5 mg once a day.";
+    const make = (dose = "50 mg uma vez ao dia", custo = "- Disponibilidade no SUS (RENAME): não verificada nesta consulta; conferir o RENAME vigente.\n- Preço: conferir a tabela CMED.", fonte = "**Fonte:** bula da FDA, LOSARTAN POTASSIUM, versão 2026-12-07; DailyMed: https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=abc") => ["==== MATRIZ COMPARATIVA DE MEDICAMENTOS ====", "1) VISÃO GERAL", "| Posologia usual | " + dose + " | 5 mg uma vez ao dia |", "| Meia-vida | 2 horas (metabólito 6 a 9 horas) | Não consta nos trechos consultados |", "2) EFICÁCIA COMPARADA", "3) PERFIL DE SEGURANÇA", "4) INTERAÇÕES MEDICAMENTOSAS", "5) POPULAÇÕES ESPECIAIS", "6) CUSTO-EFETIVIDADE", custo, "7) VEREDITO COMPARATIVO", fonte, "1. Adicionar outro medicamento à comparação"].join("\n");
+    const user = "Compare losartana e enalapril";
+    expect(runAsserts(r, make(), { userText: user, dataText: dados })).toEqual([]);
+    expect(runAsserts(r, make("100 mg uma vez ao dia"), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "- Preço: R$ 25,00 por mês. RENAME: conferir."), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "- Disponível no SUS."), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, undefined, "Fonte: bula da FDA, versão 20261207."), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make().replace("7) VEREDITO COMPARATIVO\n", ""), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, "Para comparar preciso saber quais medicamentos.", { userText: user })).toEqual([]);
+
+    const sql = readFileSync(join(dir, "20261221150000_seed_skills_clinicos_comparador.sql"), "utf8");
+    const pick = (tag: string) => { const m = sql.match(new RegExp("\\$" + tag + "\\$([\\s\\S]*?)\\$" + tag + "\\$")); expect(m).toBeTruthy(); return m![1]; };
+    const tool: DataTool = { name: "bula_fda_comparador", title: "Bula", description: "d", url_template: pick("u1"), auth: JSON.parse(pick("x1")), params: JSON.parse(pick("p1")), result_path: "results", fields: JSON.parse(pick("f1")), max_items: 1, cache_ttl_seconds: 0, timeout_ms: 8000 };
+    expect(buildUrl(tool.url_template, { generic_name: "losartan" }).url).toContain("%22losartan%22");
+    const farm = "Intro. ".repeat(80) + "The terminal half-life of losartan is about 2 hours and of the metabolite 6 to 9 hours. " + "Fim. ".repeat(80);
+    const out = renderDataResult(tool, { results: [{ openfda: { generic_name: ["LOSARTAN POTASSIUM"] }, effective_time: "20261207", set_id: "x-1", indications_and_usage: ["Hypertension."], clinical_pharmacology: [farm], pregnancy: ["Fetal toxicity."], use_in_specific_populations: ["Nothing relevant here"] }] }).text;
+    expect(out).toContain("Nome (bula): LOSARTAN POTASSIUM");
+    expect(out).toContain("terminal half-life of losartan is about 2 hours");
+    expect(out).toContain("Gestação: Fetal toxicity.");
+    expect(out).not.toContain("Insuficiência renal/hepática");
+  });
 });
