@@ -132,3 +132,20 @@ describe("trechos_do_usuario, comparacao_numerica e fator na soma", () => {
     expect(runAsserts(r, "OFERTA\nDe R$ 697 por R$ 497.\nGARANTIA", ctx)).toHaveLength(1);
   });
 });
+
+describe("numeros_da_origem com incluir_dados", () => {
+  const r = normalizeAsserts([{ type: "numeros_da_origem", inicio: "AJUSTE", somente: "\\d+(?:[.,]\\d+)?\\s*(?:mg|mL/min)", incluir_dados: true, ignorar: ["30-59"], min_digitos: 2, message: "dose sem origem" }]);
+  const dados = "Bula: reduce to 50 mg when creatinine clearance below 30 mL/min";
+  it("número que está nos dados consultados passa; o inventado reprova", () => {
+    expect(runAsserts(r, "AJUSTE: 50 mg se ClCr < 30 mL/min", { userText: "paciente com ClCr 25", dataText: dados })).toEqual([]);
+    expect(runAsserts(r, "AJUSTE: 75 mg se ClCr < 30 mL/min", { userText: "paciente com ClCr 25", dataText: dados })).toHaveLength(1);
+  });
+  it("sem consulta (dataText vazio) só vale o que o usuário disse", () => {
+    expect(runAsserts(r, "AJUSTE: 50 mg", { userText: "paciente com ClCr 25" })).toHaveLength(1);
+    expect(runAsserts(r, "AJUSTE: 50 mg", { userText: "tomo 50 mg ao dia" })).toEqual([]);
+  });
+  it("sem o texto do usuário (arquivo anexo) ainda confere pelos dados", () => {
+    expect(runAsserts(r, "AJUSTE: 75 mg", { dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, "AJUSTE: 50 mg", { dataText: dados })).toEqual([]);
+  });
+});

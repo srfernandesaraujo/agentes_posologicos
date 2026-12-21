@@ -14,7 +14,7 @@ const db = supabase as any;
 
 interface DataToolRow {
   id: string; name: string; title: string; description: string; extraction_hint: string | null;
-  url_template: string; auth: { in: "query" | "header"; name: string; secret: string; prefix?: string } | null;
+  url_template: string; auth: { in: "query" | "header"; name: string; secret: string; prefix?: string; optional?: boolean } | null;
   params: unknown[]; result_path: string; fields: unknown[]; max_items: number; cache_ttl_seconds: number; timeout_ms: number;
   status: "draft" | "approved" | "disabled";
 }
@@ -199,7 +199,7 @@ export function DataToolsPanel() {
             <Input className="font-mono text-xs" placeholder="Caminho da lista no JSON de resposta (ex.: results). Vazio = a própria resposta" value={editing.result_path}
               onChange={(e) => setEditing({ ...editing, result_path: e.target.value })} />
             <div>
-              <p className="mb-1 text-xs text-white/40">Campos que vão para o agente (JSON): label, path (aceita a.b e lista[].campo), max_chars</p>
+              <p className="mb-1 text-xs text-white/40">Campos que vão para o agente (JSON): label, path (aceita a.b e lista[].campo), max_chars, match (regex: só os trechos do texto longo ao redor das ocorrências)</p>
               <Textarea rows={6} className="font-mono text-xs" value={fieldsText} onChange={(e) => setFieldsText(e.target.value)} />
             </div>
             <div className="grid gap-3 sm:grid-cols-3">

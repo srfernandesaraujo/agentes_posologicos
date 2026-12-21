@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/skillAsserts";
+import { buildUrl, hostAllowed, renderDataResult, type DataTool } from "../../supabase/functions/_shared/skillDataTools";
 
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos|gestao|calculadora)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos|gestao|calculadora|ajuste)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -431,5 +432,38 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, make().replace("**⚠️ Limitações desta Calculadora:**\n", ""), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make().replace("1. Realizar outro cálculo", ""), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, "🧮 **Calculadora Clínica Inteligente**\nSelecione a calculadora desejada:", { userText: user })).toEqual([]);
+  });
+
+  it("lote 12: ajuste renal/hepático (números só da bula consultada) e ferramentas de bula", () => {
+    const r = rules("ajuste-renal-hepatico-bula-consultada");
+    const dados = "[Bula FDA: ajuste renal e hepatico - generic_name=\"enoxaparin\"]\nPosologia: Severe renal impairment (creatinine clearance below 30 mL/min): reduce the dose to 1 mg/kg once daily.";
+    const make = (renal = "| < 30 | Reduzir para 1 mg/kg uma vez ao dia (bula) | ➜ |", fonte = "**Fonte:** bula da FDA, ENOXAPARIN, versão 2026-12-04; DailyMed: https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=abc") => ["### 💊 Ajuste Posológico: ENOXAPARINA", "**📋 Perfil Farmacocinético Relevante:**", "| Eliminação renal | não consta nos trechos consultados |", "**🔧 Ajuste por Função RENAL:**", "| TFG (mL/min) | Dose |", "| > 60 | Dose usual |", "| 30-59 | Sem recomendação específica na bula consultada |", renal, "**🔧 Ajuste por Função HEPÁTICA:**", "| A | Sem recomendação específica na bula consultada |", "**⚠️ Alertas Críticos:**", "**🔬 Monitoramento Recomendado:**", "**💡 Alternativas Terapêuticas:**", "| Heparina não fracionada | menor eliminação renal |", fonte, "1. Ajustar outro medicamento para o mesmo paciente"].join("\n");
+    const user = "Enoxaparina, paciente com ClCr 25 mL/min";
+    expect(runAsserts(r, make(), { userText: user, dataText: dados })).toEqual([]);
+    expect(runAsserts(r, make("| < 30 | Reduzir para 2 mg/kg uma vez ao dia | ➜ |"), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make("| < 30 | Reduzir a dose em 50% | ➜ |"), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make(), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "Aviso: confira a bula."), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make().replace("**⚠️ Alertas Críticos:**\n", ""), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, "💊 **Orientador**: para orientar o ajuste posológico, preciso do nome do medicamento.", { userText: user })).toEqual([]);
+
+    const sql = readFileSync(join(dir, "20261221130000_seed_skills_ajuste_renal_hepatico.sql"), "utf8");
+    const pick = (tag: string) => { const m = sql.match(new RegExp("\\$" + tag + "\\$([\\s\\S]*?)\\$" + tag + "\\$")); expect(m).toBeTruthy(); return m![1]; };
+    const tool: DataTool = {
+      name: "bula_fda_renal_hepatico", title: "Bula", description: "d", url_template: pick("u1"), auth: JSON.parse(pick("x1")), params: JSON.parse(pick("p1")), result_path: "results",
+      fields: JSON.parse(pick("f1")), max_items: 1, cache_ttl_seconds: 0, timeout_ms: 8000,
+    };
+    const built = buildUrl(tool.url_template, { generic_name: "enoxaparin" });
+    expect(built.url).toBe("https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22enoxaparin%22%20AND%20NOT%20openfda.generic_name:%22and%22&sort=effective_time:desc&limit=1");
+    expect(hostAllowed(new URL(built.url!).hostname, ["api.fda.gov"])).toBe(true);
+    const texto = "Intro. ".repeat(100) + "Renal Impairment: reduce the dose to 1 mg/kg when CrCl is below 30 mL/min. " + "Fim. ".repeat(100);
+    const out = renderDataResult(tool, { results: [{ openfda: { generic_name: ["ENOXAPARIN SODIUM"], brand_name: ["Lovenox"] }, effective_time: "20261204", set_id: "abc-123", dosage_and_administration: [texto], use_in_specific_populations: [texto] }] }).text;
+    expect(out).toContain("Nome (bula): ENOXAPARIN SODIUM");
+    expect(out).toContain("Set ID (DailyMed): abc-123");
+    expect(out).toContain("reduce the dose to 1 mg/kg when CrCl is below 30 mL/min");
+    expect(out.length).toBeLessThan(2500);
+    const combo = JSON.parse(pick("p2"));
+    expect(combo.map((x: any) => x.name)).toEqual(["generic_name", "componente_b"]);
+    expect(buildUrl(pick("u2"), { generic_name: "amoxicillin", componente_b: "clavulanate" }).url).toContain("%22amoxicillin%22%20AND%20openfda.generic_name:%22clavulanate%22");
   });
 });

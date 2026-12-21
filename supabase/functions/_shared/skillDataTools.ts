@@ -9,14 +9,15 @@ export interface DataToolParam {
   required?: boolean;
   options?: string[];
 }
-export interface DataToolField { label: string; path: string; max_chars?: number }
+/** `match`: expressão regular (sem barras, sem distinção de caixa); com ela o campo vira só os trechos do texto ao redor das ocorrências. */
+export interface DataToolField { label: string; path: string; max_chars?: number; match?: string }
 export interface DataTool {
   name: string;
   title: string;
   description: string;
   extraction_hint?: string | null;
   url_template: string;
-  auth?: { in: "query" | "header"; name: string; secret: string; prefix?: string } | null;
+  auth?: { in: "query" | "header"; name: string; secret: string; prefix?: string; optional?: boolean } | null;
   params: DataToolParam[];
   result_path: string;
   fields: DataToolField[];
@@ -116,7 +117,42 @@ export function pickPath(obj: any, path: string): any {
   return cur;
 }
 
+/**
+ * Trechos de um texto longo ao redor das ocorrências de `pattern` (janelas que se fundem), na ordem do texto,
+ * até `maxChars`. Serve para pegar só o que fala de função renal/hepática numa bula inteira. Sem ocorrência, "".
+ */
+export function excerptByKeywords(text: string, pattern: string, maxChars: number, before = 250, after = 600): string {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  let re: RegExp;
+  try { re = new RegExp(pattern, "gi"); } catch { return ""; }
+  const wins: Array<[number, number]> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(flat)) !== null) {
+    if (m[0].length === 0) { re.lastIndex++; continue; }
+    const a = Math.max(0, m.index - before), b = Math.min(flat.length, m.index + m[0].length + after);
+    const last = wins[wins.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else wins.push([a, b]);
+  }
+  if (!wins.length) return "";
+  const parts: string[] = [];
+  let used = 0;
+  for (const [a0, b0] of wins) {
+    let a = a0, b = b0;
+    if (a > 0) { const sp = flat.indexOf(" ", a); if (sp !== -1 && sp < b) a = sp + 1; }
+    if (b < flat.length) { const sp = flat.lastIndexOf(" ", b); if (sp > a) b = sp; }
+    let piece = flat.slice(a, b);
+    const room = maxChars - used;
+    if (room <= 0) break;
+    if (piece.length > room) { const cut = piece.lastIndexOf(" ", room); piece = piece.slice(0, cut > 0 ? cut : room); }
+    parts.push((a > 0 ? "[…] " : "") + piece);
+    used += piece.length + 5;
+  }
+  return parts.join(" ");
+}
+
 function oneLine(v: unknown, max?: number): string {
+  if (Array.isArray(v) && v.every((x) => x === null || ["string", "number", "boolean"].includes(typeof x))) v = v.join(", ");
   let s = typeof v === "object" ? JSON.stringify(v) : String(v);
   s = s.replace(/\s+/g, " ").trim();
   return max && s.length > max ? s.slice(0, max).trimEnd() + "…" : s;
@@ -128,7 +164,15 @@ export function renderDataResult(tool: DataTool, json: any): { text: string; cou
   const items: any[] = Array.isArray(root) ? root.slice(0, tool.max_items) : root && typeof root === "object" ? [root] : [];
   const blocks = items.map((it) => {
     const lines = tool.fields
-      .map((f) => { const v = pickPath(it, f.path); return v === undefined || v === null || v === "" ? "" : `${f.label}: ${oneLine(v, f.max_chars ?? 300)}`; })
+      .map((f) => {
+        const v = pickPath(it, f.path);
+        if (v === undefined || v === null || v === "") return "";
+        if (f.match) {
+          const ex = excerptByKeywords(Array.isArray(v) ? v.join(" ") : String(v), f.match, f.max_chars ?? 3000);
+          return ex ? `${f.label}: ${ex}` : "";
+        }
+        return `${f.label}: ${oneLine(v, f.max_chars ?? 300)}`;
+      })
       .filter(Boolean);
     return lines.join("\n");
   }).filter(Boolean);
@@ -210,9 +254,11 @@ export async function runDataCalls(tools: DataTool[], calls: DataCall[], opts: D
     if (tool.auth) {
       if (!isAllowedSecret(tool.auth.secret)) { notes.push(`- ${tool.title}: segredo não permitido.`); continue; }
       const secret = opts.getSecret(tool.auth.secret);
-      if (!secret) { notes.push(`- ${tool.title}: chave de acesso não configurada.`); continue; }
-      if (tool.auth.in === "query") u.searchParams.set(tool.auth.name, secret);
-      else headers[tool.auth.name] = `${tool.auth.prefix ?? ""}${secret}`;
+      if (!secret && !tool.auth.optional) { notes.push(`- ${tool.title}: chave de acesso não configurada.`); continue; }
+      if (secret) {
+        if (tool.auth.in === "query") u.searchParams.set(tool.auth.name, secret);
+        else headers[tool.auth.name] = `${tool.auth.prefix ?? ""}${secret}`;
+      }
     }
 
     // chave do cache NÃO inclui o segredo

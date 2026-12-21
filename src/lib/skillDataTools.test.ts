@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  _clearDataToolCache, buildDataExtractionPrompt, buildUrl, hostAllowed, isAllowedSecret, isPrivateHost, parseDataCalls,
+  _clearDataToolCache, buildDataExtractionPrompt, buildUrl, excerptByKeywords, hostAllowed, isAllowedSecret, isPrivateHost, parseDataCalls,
   pickPath, renderDataResult, runDataCalls, sanitizeDataParams, type DataTool,
 } from "../../supabase/functions/_shared/skillDataTools";
 
@@ -109,5 +109,45 @@ describe("execução", () => {
     expect(err.block).toContain("erro 500");
     const boom = await runDataCalls([tmdb], call, { domains: ["api.themoviedb.org"], getSecret: () => "k", fetchImpl: (async () => { throw new Error("x"); }) as any });
     expect(boom.block).toContain("<CONSULTAS_NAO_REALIZADAS>");
+  });
+});
+
+describe("bula FDA: trechos por palavra-chave, arrays e chave opcional", () => {
+  const bula: DataTool = {
+    name: "bula_fda", title: "Bula FDA", description: "d", url_template: "https://api.fda.gov/drug/label.json?search={{n}}",
+    auth: { in: "query", name: "api_key", secret: "TOOL_OPENFDA_API_KEY", optional: true },
+    params: [{ name: "n", type: "string", description: "nome", required: true }],
+    result_path: "results",
+    fields: [{ label: "Nome", path: "openfda.generic_name" }, { label: "Dose", path: "dosage_and_administration", match: "renal|kidney", max_chars: 400 }, { label: "Sem trecho", path: "warnings", match: "hepatic" }],
+    max_items: 1, cache_ttl_seconds: 0, timeout_ms: 3000,
+  };
+  const texto = "Intro longa sobre a dose usual. ".repeat(40) + "Renal impairment: reduce the dose to 50 mg when creatinine clearance is below 30 mL/min. " + "Mais texto sem relação. ".repeat(60) + "In severe kidney disease avoid use.";
+  it("excerptByKeywords devolve só janelas com a palavra, na ordem, e respeita o limite", () => {
+    const ex = excerptByKeywords(texto, "renal|kidney", 5000);
+    expect(ex).toContain("reduce the dose to 50 mg when creatinine clearance is below 30 mL/min");
+    expect(ex).toContain("severe kidney disease");
+    expect(ex.length).toBeLessThan(texto.length);
+    expect(excerptByKeywords(texto, "renal|kidney", 120).length).toBeLessThanOrEqual(130);
+    expect(excerptByKeywords(texto, "hepatic", 500)).toBe("");
+    expect(excerptByKeywords("", "x", 100)).toBe("");
+    expect(excerptByKeywords("abc", "(", 100)).toBe("");
+  });
+  it("renderDataResult: array vira lista, campo com match vira trecho e campo sem ocorrência some", () => {
+    const json = { results: [{ openfda: { generic_name: ["ENOXAPARIN SODIUM"] }, dosage_and_administration: [texto], warnings: ["nada relevante"] }] };
+    const out = renderDataResult(bula, json).text;
+    expect(out).toContain("Nome: ENOXAPARIN SODIUM");
+    expect(out).toContain("Dose: ");
+    expect(out).toContain("50 mg");
+    expect(out).not.toContain("Sem trecho");
+  });
+  it("chave opcional: sem o segredo a consulta segue, sem api_key; com o segredo ela entra", async () => {
+    const log: string[] = [];
+    const fetchImpl = (async (url: string) => { log.push(url); return { ok: true, status: 200, text: async () => JSON.stringify({ results: [{ openfda: { generic_name: ["X"] } }] }) }; }) as any;
+    const sem = await runDataCalls([bula], [{ tool: "bula_fda", params: { n: "x" } }], { domains: ["api.fda.gov"], getSecret: () => undefined, fetchImpl });
+    expect(sem.block).toContain("<DADOS_CONSULTADOS>");
+    expect(log[0]).not.toContain("api_key");
+    _clearDataToolCache();
+    await runDataCalls([bula], [{ tool: "bula_fda", params: { n: "y" } }], { domains: ["api.fda.gov"], getSecret: () => "CHAVE", fetchImpl });
+    expect(log[1]).toContain("api_key=CHAVE");
   });
 });
