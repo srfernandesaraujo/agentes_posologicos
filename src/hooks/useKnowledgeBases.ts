@@ -8,6 +8,7 @@ export interface KnowledgeBase {
   name: string;
   description: string;
   is_public: boolean;
+  rag_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -23,6 +24,11 @@ export interface KnowledgeSource {
   file_path: string | null;
   status: string;
   metadata: any;
+  index_status?: "none" | "indexing" | "indexed" | "error";
+  index_error?: string | null;
+  chunk_count?: number;
+  char_count?: number;
+  indexed_at?: string | null;
   created_at: string;
   updated_at: string;
 }

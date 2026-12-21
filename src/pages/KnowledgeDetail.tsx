@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams, useNavigate } from "react-router-dom";
 import { useKnowledgeBase, useKnowledgeSources, useKnowledgeBases } from "@/hooks/useKnowledgeBases";
 import { useAuth } from "@/contexts/AuthContext";
@@ -10,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArrowLeft, Plus, Database, FileText, Globe, Youtube, HelpCircle, Upload, Trash2, Search, Save, Pencil } from "lucide-react";
 import { toast } from "sonner";
+import { SmartSearchPanel, indexWholeBase } from "@/components/knowledge/SmartSearchPanel";
+import { invokeFunction } from "@/lib/invokeFunction";
 
 const SOURCE_TYPES = [
   { id: "text", label: "Texto", description: "Cole algum texto", icon: FileText },
@@ -27,6 +30,7 @@ export default function KnowledgeDetail() {
   const { data: kb, isLoading: kbLoading } = useKnowledgeBase(kbId);
   const { data: sources = [], isLoading: srcLoading, createSource, deleteSource } = useKnowledgeSources(kbId);
   const { deleteKB, updateKB } = useKnowledgeBases();
+  const queryClient = useQueryClient();
 
   const [addingSource, setAddingSource] = useState(false);
   const [sourceType, setSourceType] = useState<string | null>(null);
@@ -76,6 +80,9 @@ export default function KnowledgeDetail() {
       }
 
       toast.success("Fonte adicionada!");
+      if (kb?.rag_enabled && (sourceType === "text" || sourceType === "qa" || !sourceType)) {
+        invokeFunction("knowledge-index", { action: "index_source", source_id: newSource.id }).then(() => queryClient.invalidateQueries({ queryKey: ["knowledge-sources", kbId] })).catch(() => toast.error("A fonte foi salva, mas a indexação falhou. Use Indexar o que falta na aba Busca inteligente."));
+      }
       resetForm();
     } catch {
       toast.error("Erro ao adicionar fonte");
@@ -135,6 +142,10 @@ export default function KnowledgeDetail() {
     }
 
     if (successCount > 0) {
+      if (kb?.rag_enabled && kbId) {
+        toast.info("Indexando os arquivos para a busca inteligente...");
+        indexWholeBase(kbId).then((r) => { queryClient.invalidateQueries({ queryKey: ["knowledge-sources", kbId] }); if (r.failed.length) toast.error(`${r.failed[0].name}: ${r.failed[0].error}`); else toast.success("Arquivos indexados"); }).catch((e) => toast.error(e.message || "Falha ao indexar"));
+      }
       toast.success(`${successCount} arquivo(s) enviado(s) com sucesso!`);
       resetForm();
     }
@@ -302,8 +313,13 @@ export default function KnowledgeDetail() {
       <Tabs defaultValue="fontes">
         <TabsList className="mb-6 bg-white/5 border border-white/10">
           <TabsTrigger value="fontes" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Fontes</TabsTrigger>
+          <TabsTrigger value="busca" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Busca inteligente</TabsTrigger>
           <TabsTrigger value="config" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Configurações</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="busca">
+          {kb && <SmartSearchPanel kb={kb} sources={sources} />}
+        </TabsContent>
 
         <TabsContent value="fontes">
           {/* Search and filters */}

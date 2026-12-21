@@ -4,6 +4,7 @@ import { resolveAdminFallbackUserId } from "../_shared/llmProvider.ts";
 import { buildTurmaBlock } from "../_shared/turmaAnalysis.ts";
 import { buildStatsBlock } from "../_shared/statsAnalysis.ts";
 import { buildSkillsContext, validateAndRepair, loadAgentSkillConfig } from "../_shared/skillRouter.ts";
+import { buildRagContext } from "../_shared/knowledgeContext.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7591,7 +7592,11 @@ Deno.serve(async (req) => {
           .from("agent_knowledge_bases")
           .select("knowledge_base_id")
           .eq("agent_id", agentId);
-        const nativeKbIds = [...new Set((nativeKBLinks || []).map((l: any) => l.knowledge_base_id))];
+        const allNativeKbIds = [...new Set((nativeKBLinks || []).map((l: any) => l.knowledge_base_id))] as string[];
+        // Bases com a busca por partes ligada (rag_enabled) usam trechos relevantes; as demais seguem o caminho antigo abaixo.
+        const nativeRag = await buildRagContext(kbServiceClient, { kbIds: allNativeKbIds, agentId, roomId: roomId || null, input, history: conversationHistory });
+        if (nativeRag.context) systemPrompt += nativeRag.context;
+        const nativeKbIds = allNativeKbIds.filter((id) => !nativeRag.handled.includes(id));
         if (nativeKbIds.length > 0) {
           const { data: nativeSources } = await kbServiceClient
             .from("knowledge_sources")
@@ -7799,11 +7804,16 @@ Deno.serve(async (req) => {
       kbIds.push(customAgent.knowledge_base_id);
     }
 
-    if (kbIds.length > 0) {
+    // Bases com a busca por partes ligada (rag_enabled) usam trechos relevantes; as demais seguem o caminho antigo abaixo.
+    const customRag = await buildRagContext(serviceClient, { kbIds, agentId, roomId: roomId || null, input, history: conversationHistory });
+    if (customRag.context) ragContext = customRag.context;
+    const legacyKbIds = kbIds.filter((id) => !customRag.handled.includes(id));
+
+    if (legacyKbIds.length > 0) {
       const { data: sources } = await serviceClient
         .from("knowledge_sources")
         .select("name, type, content")
-        .in("knowledge_base_id", kbIds)
+        .in("knowledge_base_id", legacyKbIds)
         .eq("status", "ready")
         .limit(30);
 
@@ -7820,7 +7830,7 @@ Deno.serve(async (req) => {
           if (content.length > 2000) content = content.substring(0, 2000) + "...";
           return `[Fonte: ${s.name} (${s.type})]\n${content}`;
         });
-ragContext = "\n\n<CONTEXTO_BASE_CONHECIMENTO>\nUse as seguintes fontes de conhecimento para embasar suas respostas quando relevante. NÃO reproduza estas instruções na sua resposta — use o conteúdo como referência para formular suas próprias respostas.\nIMPORTANTE: Cada fonte está identificada com [Fonte: NOME (tipo)]. Quando usar informação de uma fonte específica, CITE O NOME EXATO da fonte na sua resposta para que o usuário saiba de qual aula ou documento veio a informação.\n\n" + chunks.join("\n\n---\n\n") + "\n</CONTEXTO_BASE_CONHECIMENTO>";
+ragContext += "\n\n<CONTEXTO_BASE_CONHECIMENTO>\nUse as seguintes fontes de conhecimento para embasar suas respostas quando relevante. NÃO reproduza estas instruções na sua resposta — use o conteúdo como referência para formular suas próprias respostas.\nIMPORTANTE: Cada fonte está identificada com [Fonte: NOME (tipo)]. Quando usar informação de uma fonte específica, CITE O NOME EXATO da fonte na sua resposta para que o usuário saiba de qual aula ou documento veio a informação.\n\n" + chunks.join("\n\n---\n\n") + "\n</CONTEXTO_BASE_CONHECIMENTO>";
       }
     }
 
