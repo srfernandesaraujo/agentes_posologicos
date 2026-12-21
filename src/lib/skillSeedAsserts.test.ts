@@ -445,6 +445,7 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, make(), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make(undefined, "Aviso: confira a bula."), { userText: user, dataText: dados })).toHaveLength(1);
     expect(runAsserts(r, make().replace("**⚠️ Alertas Críticos:**\n", ""), { userText: user, dataText: dados })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "**Fonte:** bula da FDA, ENOXAPARIN, versão 20261204; DailyMed: https://x"), { userText: user, dataText: dados })).toHaveLength(1);
     expect(runAsserts(r, "💊 **Orientador**: para orientar o ajuste posológico, preciso do nome do medicamento.", { userText: user })).toEqual([]);
 
     const sql = readFileSync(join(dir, "20261221130000_seed_skills_ajuste_renal_hepatico.sql"), "utf8");
