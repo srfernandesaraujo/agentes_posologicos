@@ -10,17 +10,31 @@ import type { KnowledgeBase, KnowledgeSource } from "@/hooks/useKnowledgeBases";
 
 const db = supabase as any;
 
-interface IndexResult { ok: boolean; indexed: number; failed: Array<{ name: string; error: string }>; remaining: number }
+type Falha = { name: string; error: string };
 
-/** Roda a indexação da base inteira em rodadas (cada chamada tem limite de tempo) até não sobrar nenhuma fonte. */
-export async function indexWholeBase(kbId: string, force = false, onRound?: (r: IndexResult) => void): Promise<{ indexed: number; failed: Array<{ name: string; error: string }> }> {
-  let indexed = 0; const failed: Array<{ name: string; error: string }> = [];
-  for (let round = 0; round < 12; round++) {
-    const r = await invokeFunction<IndexResult>("knowledge-index", { action: "index_base", knowledge_base_id: kbId, force: force && round === 0 });
-    indexed += r.indexed || 0;
-    failed.push(...(r.failed || []));
-    onRound?.(r);
-    if (!r.remaining) break;
+/** Indexa uma fonte em passos curtos (cada chamada da função cabe no limite de CPU): lê e divide, depois vetoriza em lotes. */
+export async function indexOneSource(sourceId: string, onProgress?: (msg: string) => void): Promise<void> {
+  const prep = await invokeFunction<{ ok: boolean; error?: string; chunks?: number }>("knowledge-index", { action: "prepare", source_id: sourceId });
+  if (!prep.ok) throw new Error(prep.error || "Falha ao ler a fonte");
+  const total = prep.chunks || 0;
+  for (let i = 0; i < 400; i++) {
+    const r = await invokeFunction<{ ok: boolean; error?: string; remaining?: number; done?: boolean }>("knowledge-index", { action: "embed", source_id: sourceId });
+    if (!r.ok) throw new Error(r.error || "Falha ao vetorizar");
+    onProgress?.(total ? `${Math.max(0, total - (r.remaining || 0))}/${total} trechos` : "");
+    if (r.done) return;
+  }
+  throw new Error("A indexação passou do limite de passos; tente de novo.");
+}
+
+/** Indexa a base inteira, fonte por fonte; erro em uma fonte não interrompe as outras. */
+export async function indexWholeBase(kbId: string, force = false, onProgress?: (msg: string) => void): Promise<{ indexed: number; failed: Falha[] }> {
+  const plan = await invokeFunction<{ ok: boolean; sources: Array<{ id: string; name: string }> }>("knowledge-index", { action: "plan", knowledge_base_id: kbId, force });
+  let indexed = 0; const failed: Falha[] = [];
+  const list = plan.sources || [];
+  for (let k = 0; k < list.length; k++) {
+    const src = list[k];
+    try { await indexOneSource(src.id, (m) => onProgress?.(`Fonte ${k + 1} de ${list.length} — ${src.name}: ${m}`)); indexed++; }
+    catch (e: any) { failed.push({ name: src.name, error: e.message || "erro" }); }
   }
   return { indexed, failed };
 }
@@ -28,6 +42,7 @@ export async function indexWholeBase(kbId: string, force = false, onRound?: (r: 
 export function SmartSearchPanel({ kb, sources }: { kb: KnowledgeBase; sources: KnowledgeSource[] }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<null | "toggle" | "index" | "ping">(null);
+  const [progress, setProgress] = useState("");
   const ready = sources.filter((s) => s.status === "ready");
   const indexed = ready.filter((s) => s.index_status === "indexed");
   const failed = ready.filter((s) => s.index_status === "error");
@@ -43,11 +58,11 @@ export function SmartSearchPanel({ kb, sources }: { kb: KnowledgeBase; sources: 
   const runIndex = async (force: boolean) => {
     setBusy("index");
     try {
-      const { indexed: n, failed: f } = await indexWholeBase(kb.id, force);
+      const { indexed: n, failed: f } = await indexWholeBase(kb.id, force, setProgress);
       if (f.length) toast.error(`${f.length} fonte(s) com erro: ${f[0].name} — ${f[0].error}`);
       else toast.success(n ? `${n} fonte(s) indexada(s)` : "Tudo já estava indexado");
     } catch (e: any) { toast.error(e.message || "Não consegui indexar"); }
-    finally { setBusy(null); refresh(); }
+    finally { setBusy(null); setProgress(""); refresh(); }
   };
 
   const toggle = async (value: boolean) => {
@@ -106,6 +121,7 @@ export function SmartSearchPanel({ kb, sources }: { kb: KnowledgeBase; sources: 
             {busy === "ping" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <PlugZap className="mr-1.5 h-3.5 w-3.5" />} Testar conexão
           </Button>
         </div>
+        {busy === "index" && progress && <p className="mt-3 text-xs text-white/60">{progress}</p>}
         {failed.length > 0 && (
           <ul className="mt-4 space-y-1 text-xs">
             {failed.map((s) => <li key={s.id} className="text-red-300"><span className="font-medium">{s.name}:</span> {s.index_error || "erro ao indexar"}</li>)}

@@ -1,5 +1,7 @@
 // Indexa as fontes de uma base de conhecimento para a busca por partes: lê o arquivo inteiro (PDF, Word, PowerPoint, texto), divide em
-// trechos, gera embeddings (Gemini) e grava em knowledge_chunks. Ações: ping (testa a chave), index_source, index_base.
+// trechos, gera embeddings (Gemini) e grava em knowledge_chunks. Cada chamada faz pouco trabalho (limite de CPU/memória da função, erro 546):
+// o navegador conduz os passos. Ações: ping (testa a chave), plan (lista as fontes a indexar), prepare (lê e divide uma fonte, grava os trechos
+// sem vetor) e embed (gera os vetores de um lote de trechos; quando acaba, marca a fonte como indexada).
 // O dono da base (ou admin) chama; a escrita usa service role.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { unzipSync, strFromU8 } from "https://esm.sh/fflate@0.8.2";
@@ -18,7 +20,7 @@ const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
 const FILE_MAX_BYTES = 20 * 1024 * 1024;
-const TIME_BUDGET_MS = 100_000;
+const EMBED_LOTE = 40;
 const BUCKET = "knowledge-files";
 
 function decodeText(bytes: Uint8Array): string {
@@ -68,7 +70,8 @@ async function readFileSections(name: string, bytes: Uint8Array): Promise<{ sect
   throw new Error(`Formato .${ext || "?"} não suportado. Use PDF, DOCX, PPTX, TXT ou MD.`);
 }
 
-async function indexSource(admin: any, src: any, apiKey: string): Promise<{ chunks: number; chars: number; pages: number | null; truncated: boolean }> {
+/** Passo 1: lê a fonte inteira, divide em trechos e grava os trechos (sem vetor). Troca o marcador antigo de arquivo pelo texto lido. */
+async function prepareSource(admin: any, src: any): Promise<{ chunks: number; chars: number; pages: number | null; truncated: boolean }> {
   await admin.from("knowledge_sources").update({ index_status: "indexing", index_error: null }).eq("id", src.id);
   try {
     let sections: Section[];
@@ -80,7 +83,6 @@ async function indexSource(admin: any, src: any, apiKey: string): Promise<{ chun
       if (error || !blob) throw new Error("Não consegui baixar o arquivo enviado.");
       const read = await readFileSections(src.file_path.split("/").pop() || src.name, new Uint8Array(await blob.arrayBuffer()));
       sections = read.sections; pages = read.pages;
-      // O upload antigo gravava só um marcador no lugar do texto: troca pelo texto lido (o caminho sem busca também passa a enxergar o arquivo).
       if (!content.trim() || isPlaceholderContent(content)) replaceContent = sections.map((s) => (s.title ? `${s.title}\n${s.text}` : s.text)).join("\n\n");
     } else {
       const text = sourceTextFromContent(src.type, content);
@@ -96,19 +98,14 @@ async function indexSource(admin: any, src: any, apiKey: string): Promise<{ chun
     }
     const chunks = sections.length === 1 && !sections[0].title ? chunkText(sections[0].text) : chunkSections(sections);
     if (!chunks.length) throw new Error("Não consegui extrair trechos desta fonte.");
-    const vectors = await embedTexts(chunks, "RETRIEVAL_DOCUMENT", apiKey, { model: Deno.env.get("GEMINI_EMBEDDING_MODEL") || DEFAULT_EMBED_MODEL });
 
     await admin.from("knowledge_chunks").delete().eq("source_id", src.id);
     for (let i = 0; i < chunks.length; i += 100) {
-      const rows = chunks.slice(i, i + 100).map((c, k) => ({
-        source_id: src.id, knowledge_base_id: src.knowledge_base_id, user_id: src.user_id, chunk_index: i + k, content: c, embedding: toPgVector(vectors[i + k]),
-      }));
+      const rows = chunks.slice(i, i + 100).map((c, k) => ({ source_id: src.id, knowledge_base_id: src.knowledge_base_id, user_id: src.user_id, chunk_index: i + k, content: c }));
       const { error } = await admin.from("knowledge_chunks").insert(rows);
       if (error) throw new Error(`Falha ao gravar os trechos: ${error.message}`);
     }
-    const patch: Record<string, unknown> = {
-      index_status: "indexed", index_error: null, chunk_count: chunks.length, char_count: total, indexed_at: new Date().toISOString(),
-    };
+    const patch: Record<string, unknown> = { index_status: "indexing", chunk_count: chunks.length, char_count: total, indexed_at: null };
     if (replaceContent !== null) {
       patch.content = replaceContent.slice(0, SOURCE_MAX_CHARS);
       patch.metadata = { ...(src.metadata || {}), extracted: true, pages, truncated };
@@ -116,8 +113,31 @@ async function indexSource(admin: any, src: any, apiKey: string): Promise<{ chun
     await admin.from("knowledge_sources").update(patch).eq("id", src.id);
     return { chunks: chunks.length, chars: total, pages, truncated };
   } catch (e) {
-    const msg = (e as Error).message || "Falha ao indexar";
-    await admin.from("knowledge_sources").update({ index_status: "error", index_error: msg.slice(0, 300) }).eq("id", src.id);
+    await admin.from("knowledge_sources").update({ index_status: "error", index_error: ((e as Error).message || "Falha ao indexar").slice(0, 300) }).eq("id", src.id);
+    throw e;
+  }
+}
+
+/** Passo 2 (repetido): gera os vetores de um lote de trechos ainda sem vetor. Quando não sobra nenhum, marca a fonte como indexada. */
+async function embedBatch(admin: any, src: any, apiKey: string): Promise<{ remaining: number; total: number; done: boolean }> {
+  try {
+    const { data: rows, error } = await admin.from("knowledge_chunks")
+      .select("id, source_id, knowledge_base_id, user_id, chunk_index, content")
+      .eq("source_id", src.id).is("embedding", null).order("chunk_index").limit(EMBED_LOTE);
+    if (error) throw new Error(`Falha ao ler os trechos: ${error.message}`);
+    const batch = (rows || []) as any[];
+    if (batch.length) {
+      const vectors = await embedTexts(batch.map((r) => r.content), "RETRIEVAL_DOCUMENT", apiKey, { model: Deno.env.get("GEMINI_EMBEDDING_MODEL") || DEFAULT_EMBED_MODEL });
+      const up = batch.map((r, k) => ({ ...r, embedding: toPgVector(vectors[k]) }));
+      const { error: upErr } = await admin.from("knowledge_chunks").upsert(up, { onConflict: "id" });
+      if (upErr) throw new Error(`Falha ao gravar os vetores: ${upErr.message}`);
+    }
+    const { count: remaining } = await admin.from("knowledge_chunks").select("id", { count: "exact", head: true }).eq("source_id", src.id).is("embedding", null);
+    const left = remaining || 0;
+    if (left === 0) await admin.from("knowledge_sources").update({ index_status: "indexed", index_error: null, indexed_at: new Date().toISOString() }).eq("id", src.id);
+    return { remaining: left, total: src.chunk_count || 0, done: left === 0 };
+  } catch (e) {
+    await admin.from("knowledge_sources").update({ index_status: "error", index_error: ((e as Error).message || "Falha ao indexar").slice(0, 300) }).eq("id", src.id);
     throw e;
   }
 }
@@ -147,31 +167,24 @@ Deno.serve(async (req) => {
 
     const canUse = (src: { user_id: string }) => isAdmin || src.user_id === user.id;
 
-    if (action === "index_source") {
+    if (action === "plan") {
+      const { data: kb } = await admin.from("knowledge_bases").select("id, user_id").eq("id", String(body.knowledge_base_id || "")).maybeSingle();
+      if (!kb) return json({ error: "Base não encontrada" }, 404);
+      if (!canUse(kb)) return json({ error: "Sem permissão" }, 403);
+      let q = admin.from("knowledge_sources").select("id, name, index_status").eq("knowledge_base_id", kb.id).eq("status", "ready").order("created_at");
+      if (body.force !== true) q = q.neq("index_status", "indexed");
+      const { data } = await q;
+      return json({ ok: true, sources: data || [] });
+    }
+
+    if (action === "prepare" || action === "embed") {
       const { data: src } = await admin.from("knowledge_sources").select("*").eq("id", String(body.source_id || "")).maybeSingle();
       if (!src) return json({ error: "Fonte não encontrada" }, 404);
       if (!canUse(src)) return json({ error: "Sem permissão" }, 403);
       try {
-        const r = await indexSource(admin, src, apiKey);
-        return json({ ok: true, ...r });
+        if (action === "prepare") return json({ ok: true, ...(await prepareSource(admin, src)) });
+        return json({ ok: true, ...(await embedBatch(admin, src, apiKey)) });
       } catch (e) { return json({ ok: false, error: (e as Error).message }); }
-    }
-
-    if (action === "index_base") {
-      const { data: kb } = await admin.from("knowledge_bases").select("id, user_id").eq("id", String(body.knowledge_base_id || "")).maybeSingle();
-      if (!kb) return json({ error: "Base não encontrada" }, 404);
-      if (!canUse(kb)) return json({ error: "Sem permissão" }, 403);
-      const force = body.force === true;
-      let q = admin.from("knowledge_sources").select("*").eq("knowledge_base_id", kb.id).eq("status", "ready").order("created_at");
-      if (!force) q = q.neq("index_status", "indexed");
-      const { data: todo } = await q;
-      const started = Date.now();
-      let indexed = 0; const failed: Array<{ name: string; error: string }> = []; let left = 0;
-      for (const src of (todo || []) as any[]) {
-        if (Date.now() - started > TIME_BUDGET_MS) { left++; continue; }
-        try { await indexSource(admin, src, apiKey); indexed++; } catch (e) { failed.push({ name: src.name, error: (e as Error).message }); }
-      }
-      return json({ ok: true, indexed, failed, remaining: left });
     }
 
     return json({ error: "Ação inválida" }, 400);

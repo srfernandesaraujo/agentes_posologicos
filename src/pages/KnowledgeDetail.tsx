@@ -11,8 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArrowLeft, Plus, Database, FileText, Globe, Youtube, HelpCircle, Upload, Trash2, Search, Save, Pencil } from "lucide-react";
 import { toast } from "sonner";
-import { SmartSearchPanel, indexWholeBase } from "@/components/knowledge/SmartSearchPanel";
-import { invokeFunction } from "@/lib/invokeFunction";
+import { SmartSearchPanel, indexWholeBase, indexOneSource } from "@/components/knowledge/SmartSearchPanel";
 
 const SOURCE_TYPES = [
   { id: "text", label: "Texto", description: "Cole algum texto", icon: FileText },
@@ -81,7 +80,7 @@ export default function KnowledgeDetail() {
 
       toast.success("Fonte adicionada!");
       if (kb?.rag_enabled && (sourceType === "text" || sourceType === "qa" || !sourceType)) {
-        invokeFunction("knowledge-index", { action: "index_source", source_id: newSource.id }).then(() => queryClient.invalidateQueries({ queryKey: ["knowledge-sources", kbId] })).catch(() => toast.error("A fonte foi salva, mas a indexação falhou. Use Indexar o que falta na aba Busca inteligente."));
+        indexOneSource(newSource.id).then(() => queryClient.invalidateQueries({ queryKey: ["knowledge-sources", kbId] })).catch(() => toast.error("A fonte foi salva, mas a indexação falhou. Use Indexar o que falta na aba Busca inteligente."));
       }
       resetForm();
     } catch {
