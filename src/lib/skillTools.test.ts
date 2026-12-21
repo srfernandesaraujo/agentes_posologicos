@@ -116,4 +116,58 @@ describe("skillTools: encadeamento", () => {
     expect(t).toContain("<DADOS_PENDENTES_CALCULO>");
     expect(t).toContain("TFG");
   });
+
+  describe("calculadora clínica (lote 11)", () => {
+    const run = (tool: string, params: Record<string, any>) => {
+      const t = SKILL_TOOLS[tool];
+      expect(t.missing(params)).toEqual([]);
+      const r = t.run(params);
+      if ("error" in r) throw new Error(r.error);
+      return r.results.join(" | ");
+    };
+    const all = (tool: string, sim: string[]) => Object.fromEntries(SKILL_TOOLS[tool].params.map((q) => [q.name, sim.includes(q.name) ? "sim" : "nao"]));
+    it("IMC e classe", () => {
+      expect(run("calc_imc", { peso_kg: 70, altura_cm: 170 })).toContain("IMC = 24,2 kg/m² | Classificação (OMS, adultos) = eutrofia");
+      expect(run("calc_imc", { peso_kg: 100, altura_cm: 170 })).toContain("obesidade grau I");
+      expect(run("calc_imc", { peso_kg: 50, altura_cm: 170 })).toContain("baixo peso");
+    });
+    it("cálcio corrigido", () => {
+      expect(run("calc_calcio_corrigido", { calcio_mg_dl: 8, albumina_g_dl: 2.5 })).toBe("Cálcio corrigido = 9,2 mg/dL");
+      expect(SKILL_TOOLS.calc_calcio_corrigido.missing({ calcio_mg_dl: 8 })).toEqual(["albumina (g/dL)"]);
+    });
+    it("ânion gap com e sem albumina", () => {
+      expect(run("calc_anion_gap", { na: 140, cl: 104, hco3: 24 })).toBe("Ânion gap = 12,0 mEq/L");
+      expect(run("calc_anion_gap", { na: 140, cl: 104, hco3: 24, albumina_g_dl: 2.4 })).toContain("corrigido pela albumina = 17,0");
+    });
+    it("osmolaridade e gap osmolar", () => {
+      expect(run("calc_osmolaridade", { na: 140, glicose_mg_dl: 90, ureia_mg_dl: 30 })).toBe("Osmolaridade estimada = 290,0 mOsm/kg");
+      expect(run("calc_osmolaridade", { na: 140, glicose_mg_dl: 90, ureia_mg_dl: 30, osm_medida: 300 })).toContain("Gap osmolar (medida − estimada) = 10,0");
+    });
+    it("GASA", () => {
+      expect(run("calc_gasa", { albumina_serica_g_dl: 3.5, albumina_ascite_g_dl: 1 })).toContain("GASA = 2,5 g/dL | Classificação = gradiente alto");
+      expect(run("calc_gasa", { albumina_serica_g_dl: 3, albumina_ascite_g_dl: 2.2 })).toContain("gradiente baixo");
+    });
+    it("Wells TEP", () => {
+      const a = run("calc_wells_tep", all("calc_wells_tep", ["sinais_tvp", "tep_mais_provavel", "fc_maior_100"]));
+      expect(a).toContain("Wells TEP = 7,5");
+      expect(a).toContain("TEP provável (> 4)");
+      expect(a).toContain("probabilidade alta (> 6)");
+      const b = run("calc_wells_tep", all("calc_wells_tep", ["imobilizacao_cirurgia", "tev_previo", "hemoptise"]));
+      expect(b).toContain("Wells TEP = 4,0");
+      expect(b).toContain("TEP improvável (≤ 4)");
+      expect(b).toContain("probabilidade moderada");
+      expect(run("calc_wells_tep", all("calc_wells_tep", ["fc_maior_100"]))).toContain("probabilidade baixa (< 2)");
+      expect(SKILL_TOOLS.calc_wells_tep.missing({ sinais_tvp: "sim" }).length).toBe(6);
+    });
+    it("Wells TVP", () => {
+      const a = run("calc_wells_tvp", all("calc_wells_tvp", ["cancer_ativo", "edema_cacifo", "dor_trajeto_venoso"]));
+      expect(a).toContain("Wells TVP = 3");
+      expect(a).toContain("TVP provável (≥ 2)");
+      expect(a).toContain("probabilidade alta (≥ 3)");
+      const b = run("calc_wells_tvp", all("calc_wells_tvp", ["diagnostico_alternativo"]));
+      expect(b).toContain("Wells TVP = -2");
+      expect(b).toContain("probabilidade baixa (≤ 0)");
+      expect(run("calc_wells_tvp", all("calc_wells_tvp", ["tvp_previa"]))).toContain("TVP improvável (< 2)");
+    });
+  });
 });

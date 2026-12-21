@@ -867,8 +867,189 @@ const calcPrazosPi: SkillTool = {
   },
 };
 
+// ---- Calculadora clínica: antropometria, eletrólitos e escores de probabilidade (fórmulas publicadas) ---------
+
+export function imc(weightKg: number, heightCm: number): number { return weightKg / Math.pow(heightCm / 100, 2); }
+export function imcClasse(v: number): string {
+  if (v < 18.5) return "baixo peso (< 18,5)";
+  if (v < 25) return "eutrofia (18,5–24,9)";
+  if (v < 30) return "sobrepeso (25,0–29,9)";
+  if (v < 35) return "obesidade grau I (30,0–34,9)";
+  if (v < 40) return "obesidade grau II (35,0–39,9)";
+  return "obesidade grau III (≥ 40)";
+}
+const calcImc: SkillTool = {
+  name: "calc_imc",
+  title: "IMC e classificação (OMS, adultos)",
+  description: "Índice de massa corporal (kg/m²) com a classificação da OMS para adultos.",
+  params: [P.peso, P.altura],
+  missing: (p) => need(p, [["peso_kg", "peso (kg)"], ["altura_cm", "altura (cm)"]]),
+  run(p) {
+    const v = imc(p.peso_kg, p.altura_cm);
+    return {
+      ok: true,
+      warnings: ["Classificação da OMS para adultos; não vale para crianças e adolescentes (use curvas de percentil ou escore Z) nem avalia composição corporal (massa muscular, edema, gestação)."],
+      results: [`IMC = ${fmt(v, 1)} kg/m²`, `Classificação (OMS, adultos) = ${imcClasse(v)}`],
+      formula: "IMC = peso (kg) ÷ altura (m)²",
+    };
+  },
+};
+
+const calcCalcioCorrigido: SkillTool = {
+  name: "calc_calcio_corrigido",
+  title: "Cálcio total corrigido pela albumina",
+  description: "Corrige o cálcio total sérico (mg/dL) pela albumina (g/dL), fórmula de Payne.",
+  params: [
+    { name: "calcio_mg_dl", label: "cálcio total (mg/dL)", type: "number", unit: "mg/dL", min: 3, max: 20, description: "cálcio total sérico em mg/dL (se vier em mmol/L, multiplique por 4,008)" },
+    { name: "albumina_g_dl", label: "albumina (g/dL)", type: "number", unit: "g/dL", min: 0.5, max: 7, description: "albumina sérica em g/dL (se vier em g/L, divida por 10)" },
+  ],
+  missing: (p) => need(p, [["calcio_mg_dl", "cálcio total (mg/dL)"], ["albumina_g_dl", "albumina (g/dL)"]]),
+  run(p) {
+    const v = p.calcio_mg_dl + 0.8 * (4.0 - p.albumina_g_dl);
+    return {
+      ok: true,
+      warnings: ["Estimativa: em doença crítica, acidose, alterações graves da albumina ou diálise, o cálcio iônico medido é o mais confiável. Compare com a faixa de referência do laboratório."],
+      results: [`Cálcio corrigido = ${fmt(v, 1)} mg/dL`],
+      formula: "Ca corrigido (mg/dL) = Ca total + 0,8 × (4,0 − albumina em g/dL) (Payne et al., 1973)",
+    };
+  },
+};
+
+const calcAnionGap: SkillTool = {
+  name: "calc_anion_gap",
+  title: "Ânion gap sérico (com correção pela albumina, se informada)",
+  description: "Ânion gap = Na − (Cl + HCO₃), em mEq/L. Se a albumina for informada, calcula também o ânion gap corrigido.",
+  params: [
+    { name: "na", label: "sódio (mEq/L)", type: "number", unit: "mEq/L", min: 90, max: 200, description: "sódio sérico em mEq/L" },
+    { name: "cl", label: "cloro (mEq/L)", type: "number", unit: "mEq/L", min: 60, max: 150, description: "cloro sérico em mEq/L" },
+    { name: "hco3", label: "bicarbonato (mEq/L)", type: "number", unit: "mEq/L", min: 2, max: 60, description: "bicarbonato sérico em mEq/L" },
+    { name: "albumina_g_dl", label: "albumina (g/dL)", type: "number", unit: "g/dL", min: 0.5, max: 7, description: "albumina em g/dL; informe só se o usuário trouxe (opcional)" },
+  ],
+  missing: (p) => need(p, [["na", "sódio (mEq/L)"], ["cl", "cloro (mEq/L)"], ["hco3", "bicarbonato (mEq/L)"]]),
+  run(p) {
+    const ag = p.na - (p.cl + p.hco3);
+    const results = [`Ânion gap = ${fmt(ag, 1)} mEq/L`];
+    if (has(p.albumina_g_dl)) results.push(`Ânion gap corrigido pela albumina = ${fmt(ag + 2.5 * (4.4 - p.albumina_g_dl), 1)} mEq/L`);
+    return {
+      ok: true,
+      warnings: ["O valor de referência do ânion gap varia com o método do laboratório; compare com a faixa do seu serviço. Não inclui potássio."],
+      results,
+      formula: "AG = Na − (Cl + HCO₃); corrigido = AG + 2,5 × (4,4 − albumina em g/dL) (Figge et al.)",
+    };
+  },
+};
+
+const calcOsmolaridade: SkillTool = {
+  name: "calc_osmolaridade",
+  title: "Osmolaridade sérica estimada (e gap osmolar, se houver medida)",
+  description: "Osmolaridade estimada = 2 × Na + glicose/18 + ureia/6 (mg/dL). Se a osmolaridade medida for informada, calcula o gap osmolar.",
+  params: [
+    { name: "na", label: "sódio (mEq/L)", type: "number", unit: "mEq/L", min: 90, max: 200, description: "sódio sérico em mEq/L" },
+    { name: "glicose_mg_dl", label: "glicose (mg/dL)", type: "number", unit: "mg/dL", min: 10, max: 2000, description: "glicemia em mg/dL" },
+    { name: "ureia_mg_dl", label: "ureia (mg/dL)", type: "number", unit: "mg/dL", min: 3, max: 500, description: "ureia em mg/dL (se o usuário deu BUN, multiplique por 2,14)" },
+    { name: "osm_medida", label: "osmolaridade medida (mOsm/kg)", type: "number", unit: "mOsm/kg", min: 150, max: 500, description: "osmolaridade medida em mOsm/kg; informe só se o usuário trouxe (opcional)" },
+  ],
+  missing: (p) => need(p, [["na", "sódio (mEq/L)"], ["glicose_mg_dl", "glicose (mg/dL)"], ["ureia_mg_dl", "ureia (mg/dL)"]]),
+  run(p) {
+    const osm = 2 * p.na + p.glicose_mg_dl / 18 + p.ureia_mg_dl / 6;
+    const results = [`Osmolaridade estimada = ${fmt(osm, 1)} mOsm/kg`];
+    if (has(p.osm_medida)) results.push(`Gap osmolar (medida − estimada) = ${fmt(p.osm_medida - osm, 1)} mOsm/kg`);
+    return {
+      ok: true,
+      warnings: ["Fórmula com ureia em mg/dL (BUN × 2,14). Gap osmolar elevado sugere osmóis não medidos (por exemplo, álcoois tóxicos); interprete com o quadro clínico e a faixa do laboratório."],
+      results,
+      formula: "Osm = 2 × Na (mEq/L) + glicose (mg/dL) ÷ 18 + ureia (mg/dL) ÷ 6",
+    };
+  },
+};
+
+const calcGasa: SkillTool = {
+  name: "calc_gasa",
+  title: "Gradiente albumina soro-ascite (GASA)",
+  description: "GASA = albumina sérica − albumina do líquido ascítico (g/dL), coletadas no mesmo dia.",
+  params: [
+    { name: "albumina_serica_g_dl", label: "albumina sérica (g/dL)", type: "number", unit: "g/dL", min: 0.5, max: 7, description: "albumina sérica em g/dL" },
+    { name: "albumina_ascite_g_dl", label: "albumina do líquido ascítico (g/dL)", type: "number", unit: "g/dL", min: 0, max: 7, description: "albumina do líquido ascítico em g/dL" },
+  ],
+  missing: (p) => need(p, [["albumina_serica_g_dl", "albumina sérica (g/dL)"], ["albumina_ascite_g_dl", "albumina do líquido ascítico (g/dL)"]]),
+  run(p) {
+    const v = p.albumina_serica_g_dl - p.albumina_ascite_g_dl;
+    return {
+      ok: true,
+      warnings: ["As amostras devem ser do mesmo dia. O GASA orienta a causa da ascite; a interpretação depende do quadro clínico e de outros exames do líquido."],
+      results: [`GASA = ${fmt(v, 1)} g/dL`, `Classificação = ${v >= 1.1 ? "gradiente alto (≥ 1,1 g/dL; sugere hipertensão portal)" : "gradiente baixo (< 1,1 g/dL; não sugere hipertensão portal)"}`],
+      formula: "GASA (g/dL) = albumina sérica − albumina do líquido ascítico; corte de 1,1 g/dL",
+    };
+  },
+};
+
+const wellsTepParams: ToolParam[] = [
+  yn("sinais_tvp", "sinais clínicos de TVP (edema de perna e dor à palpação venosa)", "sinais e sintomas clínicos de trombose venosa profunda"),
+  yn("tep_mais_provavel", "TEP é o diagnóstico mais provável (ou igualmente provável)", "embolia pulmonar é o diagnóstico mais provável ou tão provável quanto os alternativos"),
+  yn("fc_maior_100", "frequência cardíaca > 100 bpm", "frequência cardíaca maior que 100 bpm"),
+  yn("imobilizacao_cirurgia", "imobilização ≥ 3 dias ou cirurgia nas últimas 4 semanas", "imobilização por 3 dias ou mais, ou cirurgia nas últimas 4 semanas"),
+  yn("tev_previo", "TVP ou TEP prévios", "tromboembolismo venoso prévio (TVP ou TEP)"),
+  yn("hemoptise", "hemoptise", "hemoptise"),
+  yn("cancer", "câncer ativo (em tratamento nos últimos 6 meses ou paliativo)", "câncer ativo: tratamento nos últimos 6 meses ou cuidado paliativo"),
+];
+const calcWellsTep: SkillTool = {
+  name: "calc_wells_tep",
+  title: "Escore de Wells para embolia pulmonar (TEP)",
+  description: "Pontua o escore de Wells para TEP. Só inclua itens que o usuário informou; item omitido bloqueia o cálculo.",
+  params: wellsTepParams,
+  missing: (p) => wellsTepParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const parts: Array<[string, number]> = [
+      ["Sinais de TVP", isYes(p.sinais_tvp) ? 3 : 0], ["TEP mais provável", isYes(p.tep_mais_provavel) ? 3 : 0], ["FC > 100", isYes(p.fc_maior_100) ? 1.5 : 0],
+      ["Imobilização/cirurgia", isYes(p.imobilizacao_cirurgia) ? 1.5 : 0], ["TEV prévio", isYes(p.tev_previo) ? 1.5 : 0], ["Hemoptise", isYes(p.hemoptise) ? 1 : 0], ["Câncer ativo", isYes(p.cancer) ? 1 : 0],
+    ];
+    const score = parts.reduce((a, [, v]) => a + v, 0);
+    return {
+      ok: true,
+      warnings: ["O escore estima a probabilidade pré-teste e orienta a escolha de exames (D-dímero, angiotomografia); não confirma nem exclui TEP sozinho."],
+      results: [`Wells TEP = ${fmt(score, 1)}`, `Itens pontuados = ${parts.filter(([, v]) => v).map(([n, v]) => `${n} (${fmt(v, 1)})`).join(", ") || "nenhum"}`, `Dois níveis = ${score > 4 ? "TEP provável (> 4)" : "TEP improvável (≤ 4)"}`, `Três níveis = ${score > 6 ? "probabilidade alta (> 6)" : score >= 2 ? "probabilidade moderada (2 a 6)" : "probabilidade baixa (< 2)"}`],
+      formula: "Sinais de TVP 3 + TEP mais provável 3 + FC > 100 1,5 + imobilização/cirurgia 1,5 + TEV prévio 1,5 + hemoptise 1 + câncer ativo 1 (Wells et al., 2000)",
+    };
+  },
+};
+
+const wellsTvpParams: ToolParam[] = [
+  yn("cancer_ativo", "câncer ativo (em tratamento nos últimos 6 meses ou paliativo)", "câncer ativo"),
+  yn("paralisia_imobilizacao", "paralisia, paresia ou imobilização com gesso na perna", "paralisia, paresia ou imobilização gessada recente de membro inferior"),
+  yn("acamado_cirurgia", "acamado ≥ 3 dias ou cirurgia maior nas últimas 12 semanas", "acamado por 3 dias ou mais, ou cirurgia maior nas últimas 12 semanas"),
+  yn("dor_trajeto_venoso", "dor à palpação no trajeto das veias profundas", "sensibilidade localizada ao longo do sistema venoso profundo"),
+  yn("perna_inteira_inchada", "perna inteira edemaciada", "edema de todo o membro inferior"),
+  yn("panturrilha_3cm", "panturrilha > 3 cm maior que a outra (10 cm abaixo da tuberosidade tibial)", "diferença de panturrilha maior que 3 cm em relação à outra perna"),
+  yn("edema_cacifo", "edema com cacifo na perna sintomática", "edema com cacifo restrito à perna sintomática"),
+  yn("veias_colaterais", "veias superficiais colaterais (não varicosas)", "veias superficiais colaterais não varicosas"),
+  yn("tvp_previa", "TVP prévia documentada", "trombose venosa profunda prévia documentada"),
+  yn("diagnostico_alternativo", "diagnóstico alternativo pelo menos tão provável quanto TVP", "outro diagnóstico pelo menos tão provável quanto TVP"),
+];
+const calcWellsTvp: SkillTool = {
+  name: "calc_wells_tvp",
+  title: "Escore de Wells para trombose venosa profunda (TVP)",
+  description: "Pontua o escore de Wells para TVP. Só inclua itens que o usuário informou; item omitido bloqueia o cálculo.",
+  params: wellsTvpParams,
+  missing: (p) => wellsTvpParams.filter((q) => !has(p[q.name])).map((q) => q.label),
+  run(p) {
+    const keys: Array<[string, string, number]> = [
+      ["cancer_ativo", "Câncer ativo", 1], ["paralisia_imobilizacao", "Paralisia ou imobilização", 1], ["acamado_cirurgia", "Acamado ou cirurgia", 1], ["dor_trajeto_venoso", "Dor no trajeto venoso", 1],
+      ["perna_inteira_inchada", "Perna inteira edemaciada", 1], ["panturrilha_3cm", "Panturrilha > 3 cm", 1], ["edema_cacifo", "Edema com cacifo", 1], ["veias_colaterais", "Veias colaterais", 1],
+      ["tvp_previa", "TVP prévia", 1], ["diagnostico_alternativo", "Diagnóstico alternativo", -2],
+    ];
+    const hit = keys.filter(([k]) => isYes(p[k]));
+    const score = hit.reduce((a, [, , v]) => a + v, 0);
+    return {
+      ok: true,
+      warnings: ["O escore estima a probabilidade pré-teste e orienta a escolha de exames (D-dímero, ultrassonografia com Doppler); não confirma nem exclui TVP sozinho."],
+      results: [`Wells TVP = ${score}`, `Itens pontuados = ${hit.map(([, n, v]) => `${n} (${v > 0 ? "+" : ""}${v})`).join(", ") || "nenhum"}`, `Dois níveis = ${score >= 2 ? "TVP provável (≥ 2)" : "TVP improvável (< 2)"}`, `Três níveis = ${score >= 3 ? "probabilidade alta (≥ 3)" : score >= 1 ? "probabilidade moderada (1 a 2)" : "probabilidade baixa (≤ 0)"}`],
+      formula: "1 ponto para cada: câncer ativo, paralisia/imobilização, acamado/cirurgia, dor no trajeto venoso, perna inteira edemaciada, panturrilha > 3 cm, edema com cacifo, veias colaterais, TVP prévia; −2 se diagnóstico alternativo tão provável (Wells et al., 2003)",
+    };
+  },
+};
+
 export const SKILL_TOOLS: Record<string, SkillTool> = Object.fromEntries(
-  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25, calcAmostraProporcao, calcAmostraMedia, calcAmostraDuasProporcoes, calcAmostraDuasMedias, calcAmostraPareada, calcAmostraCorrelacao, calcAmostraSobrevida, calcAmostraRegressao, calcPrazosPi].map((t) => [t.name, t]),
+  [calcAsc, calcClearance, calcCalvert, calcDoseMgKg, calcDoseM2, calcInfusao, calcDiluicao, calcNaranjo, calcCkdEpi, calcCha, calcHasbled, calcCurb, calcChildPugh, calcMeld, calcSchwartz, calcU25, calcAmostraProporcao, calcAmostraMedia, calcAmostraDuasProporcoes, calcAmostraDuasMedias, calcAmostraPareada, calcAmostraCorrelacao, calcAmostraSobrevida, calcAmostraRegressao, calcPrazosPi, calcImc, calcCalcioCorrigido, calcAnionGap, calcOsmolaridade, calcGasa, calcWellsTep, calcWellsTvp].map((t) => [t.name, t]),
 );
 export const SKILL_TOOL_NAMES = Object.keys(SKILL_TOOLS);
 

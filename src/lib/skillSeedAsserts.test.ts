@@ -6,7 +6,7 @@ import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/s
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos|gestao)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos|gestao|calculadora)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -413,5 +413,20 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, make("Meta: 98%"), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make("Meta sugerida: 98%, a definir"), { userText: user })).toEqual([]);
     expect(runAsserts(r, make().replace("5. RESPONSABILIDADES\n", ""), { userText: user })).toHaveLength(1);
+  });
+
+  it("lote 11: calculadora clínica (dados do usuário, sem MDRD/Framingham de memória)", () => {
+    const r = rules("calculadora-clinica-formulas-por-codigo");
+    const make = (dados = "| Peso | 70 kg |\n| Altura | 170 cm |", impl = "- Classes com ajuste pela função renal: conferir na bula.", extra = "") => ["### 🧮 IMC", "**📋 Dados Informados:**", "| Parâmetro | Valor |", dados, "**📐 Fórmula Utilizada:**", "IMC = peso ÷ altura²", "**📊 Resultado:**", "| IMC | 24,2 kg/m² |", "**🏥 Interpretação Clínica:**", "Eutrofia.", "**💊 Implicações Farmacológicas:**", impl, "**⚠️ Limitações desta Calculadora:**", "Só adultos.", extra, "Resultado calculado por ferramenta; faça dupla checagem por outro profissional antes de usar.", "1. Realizar outro cálculo"].join("\n");
+    const user = "Peso 70 kg, altura 170 cm";
+    expect(runAsserts(r, make(), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("| Peso | 70 kg |\n| Altura | 170 cm |\n| Peso ideal | 66 kg |"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "- Reduzir a dose em 50% se houver piora."), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, "- Reduzir a dose em 50% (conferir na bula)."), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make(undefined, undefined, "MDRD estimado: 72 mL/min/1,73 m²"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make(undefined, undefined, "Framingham: risco de 14% em 10 anos"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make().replace("**⚠️ Limitações desta Calculadora:**\n", ""), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make().replace("1. Realizar outro cálculo", ""), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, "🧮 **Calculadora Clínica Inteligente**\nSelecione a calculadora desejada:", { userText: user })).toEqual([]);
   });
 });
