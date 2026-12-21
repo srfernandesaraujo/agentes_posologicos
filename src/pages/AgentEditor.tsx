@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AutoFineTuningPanel } from "@/components/agents/AutoFineTuningPanel";
+import { AttendancePanel } from "@/components/agents/AttendancePanel";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -264,6 +265,7 @@ export default function AgentEditor() {
           <TabsTrigger value="conversations" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Conversas</TabsTrigger>
           <TabsTrigger value="config" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Configurações</TabsTrigger>
           <TabsTrigger value="publish" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Publicar</TabsTrigger>
+          <TabsTrigger value="panel" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Painel</TabsTrigger>
           <TabsTrigger value="tuning" className="text-white/60 data-[state=active]:text-white data-[state=active]:bg-white/10">Otimização</TabsTrigger>
         </TabsList>
 
@@ -839,6 +841,10 @@ export default function AgentEditor() {
               </div>
             </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="panel">
+          {agentId && <AttendancePanel agentId={agentId} />}
         </TabsContent>
 
         <TabsContent value="tuning">
