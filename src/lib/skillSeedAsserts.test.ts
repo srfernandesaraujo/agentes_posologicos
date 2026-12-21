@@ -421,6 +421,9 @@ describe("asserts das skills seed", () => {
     const user = "Peso 70 kg, altura 170 cm";
     expect(runAsserts(r, make(), { userText: user })).toEqual([]);
     expect(runAsserts(r, make("| Peso | 70 kg |\n| Altura | 170 cm |\n| Peso ideal | 66 kg |"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("| Peso | 70 kg |\n| Altura | 170 cm |\n| FC > 100 bpm | Sim |\n| Pontos | 3,0 |"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("| FC | 112 bpm |\n| Critério | FC > 100 bpm (1,5) |"), { userText: "FC 112 bpm" })).toEqual([]);
+    expect(runAsserts(r, make("| FC | 130 bpm |"), { userText: "FC 112 bpm" })).toHaveLength(1);
     expect(runAsserts(r, make(undefined, "- Reduzir a dose em 50% se houver piora."), { userText: user })).toHaveLength(1);
     expect(runAsserts(r, make(undefined, "- Reduzir a dose em 50% (conferir na bula)."), { userText: user })).toEqual([]);
     expect(runAsserts(r, make(undefined, undefined, "MDRD estimado: 72 mL/min/1,73 m²"), { userText: user })).toHaveLength(1);
