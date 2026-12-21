@@ -6,7 +6,7 @@ import { normalizeAsserts, runAsserts } from "../../supabase/functions/_shared/s
 // Confere os asserts das migrações de skills "profissionais" (seed_skill_*): todos devem ser válidos para o executor
 // (tipo conhecido, regex compilável) e se comportar como esperado em exemplos reais.
 const dir = join(__dirname, "../../supabase/migrations");
-const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos)/.test(f));
+const files = readdirSync(dir).filter((f) => /seed_skills?_(ensino|aula|pesquisa|conteudo|clinicos|gestao)/.test(f));
 
 function loadAsserts(sql: string): Array<{ slug: string; rules: any[] }> {
   const out: Array<{ slug: string; rules: any[] }> = [];
@@ -396,5 +396,22 @@ describe("asserts das skills seed", () => {
     expect(runAsserts(r, mk("❌ FALSO").replace("revisão sistemática", "redução de 40% no risco"))).toHaveLength(1);
     expect(runAsserts(r, mk("❌ FALSO").replace("revisão sistemática", "redução de 40% (verificar) no risco"))).toEqual([]);
     expect(runAsserts(r, mk("❌ FALSO", words(260)))).toHaveLength(1);
+  });
+
+  it("lote 10: POP/SOP (seções, código, normas e metas)", () => {
+    const r = rules("pop-sop-completo-sem-norma-inventada");
+    const make = (extra = "", codigo = "POP-DIS-001", versao = "01") => ["==================================================", "PROCEDIMENTO OPERACIONAL PADRÃO", "CABEÇALHO:", "| Campo | Conteúdo |", "| Título do POP | Recebimento de medicamentos |", `| Código | ${codigo} |`, `| Versão | ${versao} |`, "| Data de Revisão | 12 meses |", "| Elaborado por | |", "| Revisado por | |", "| Aprovado por | |", "1. OBJETIVO", "2. ABRANGÊNCIA / ESCOPO", "3. REFERÊNCIAS NORMATIVAS", "- RDC 304/2019: distribuição e armazenagem", "4. DEFINIÇÕES E SIGLAS", "5. RESPONSABILIDADES", "6. DESCRIÇÃO DO PROCEDIMENTO", "7. MATERIAIS E EQUIPAMENTOS NECESSÁRIOS", "8. REGISTROS E FORMULÁRIOS ASSOCIADOS", "9. INDICADORES DE DESEMPENHO", "| Indicador | Meta |", "| Conformidade | a definir |", "10. NÃO CONFORMIDADES E AÇÕES CORRETIVAS", "11. HISTÓRICO DE REVISÕES", "| 01 | Emissão inicial |", "12. ANEXOS", extra, "Agora posso te ajudar com:", "1. Gerar outro POP para processo diferente"].join("\n");
+    const user = "Farmácia hospitalar, recebimento de medicamentos";
+    expect(runAsserts(r, make(), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("- RDC 658/2022 e RDC 44/2009"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("- Portaria 344/1998"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("- RDC 912/2031: tema inventado"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("- RDC 912/2031 (conferir)"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make("- Portaria 7788/2020"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("", "POP-001"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("", "POP-DIS-001", "02"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("Meta: 98%"), { userText: user })).toHaveLength(1);
+    expect(runAsserts(r, make("Meta sugerida: 98%, a definir"), { userText: user })).toEqual([]);
+    expect(runAsserts(r, make().replace("5. RESPONSABILIDADES\n", ""), { userText: user })).toHaveLength(1);
   });
 });
